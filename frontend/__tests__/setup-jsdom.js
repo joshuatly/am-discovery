@@ -125,6 +125,9 @@ beforeAll(() => {
     window.__test_renderAdminArtists       = renderAdminArtists;
     window.__test_renderAdminReleases      = renderAdminReleases;
     window.__test_buildHarmonyUrl          = buildHarmonyUrl;
+    window.__test_HarmonyPrefs             = HarmonyPrefs;
+    window.__test_HARMONY_DEFAULT_HOST     = HARMONY_DEFAULT_HOST;
+    window.__test_settingsHarmonyHostField = settingsHarmonyHostField;
     window.__test_applyMbScanFeatureFlag   = applyMbScanFeatureFlag;
   `;
   ctx.appWindow.document.head.appendChild(exposeScript);

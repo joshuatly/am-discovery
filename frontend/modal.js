@@ -299,13 +299,7 @@ async function openModal(storeAdamId) {
 
   const makeHarmonyBtn = (storefront) => {
     const btn = el("a", "btn-cli-sf", storefront.toUpperCase());
-    const amUrl = `https://music.apple.com/${storefront}/album/${album.store_adam_id}`;
-    const params = new URLSearchParams({ url: amUrl });
-    params.set("gtin", harmonyUpc || "");
-    const regions = (state.configuredStorefronts || []).map(s => s.toUpperCase()).join(",");
-    params.set("region", regions);
-    params.set("category", "preferred");
-    btn.href = `https://harmony.pulsewidth.org.uk/release?${params.toString()}`;
+    btn.href = buildHarmonyUrl(album.store_adam_id, storefront, harmonyUpc, state.configuredStorefronts);
     btn.target = "_blank";
     btn.rel = "noopener";
     return markPreferredSf(btn, storefront, preferredSf);

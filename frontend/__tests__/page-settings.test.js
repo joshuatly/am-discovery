@@ -431,3 +431,75 @@ describe("renderSettings", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// Harmony host picker — per-browser cookie, not server config
+// ---------------------------------------------------------------------------
+describe("settingsHarmonyHostField", () => {
+  const w = () => ctx.appWindow;
+  const prefs = () => w().__test_HarmonyPrefs;
+  afterEach(() => prefs().reset());
+
+  function change(node) {
+    node.dispatchEvent(new (w().Event)("change"));
+  }
+
+  test("defaults to the pulsewidth preset with the custom input hidden", () => {
+    const f = w().__test_settingsHarmonyHostField();
+    expect(f.select.value).toBe("https://harmony.pulsewidth.org.uk");
+    const values = Array.from(f.select.options).map(o => o.value);
+    expect(values).toEqual(["https://harmony.pulsewidth.org.uk", "https://harmony.mybrainz.dev", "custom"]);
+    expect(f.customInput.style.display).toBe("none");
+    expect(f.status.textContent).toContain("https://harmony.pulsewidth.org.uk");
+  });
+
+  test("picking the mybrainz fallback saves it to the cookie", () => {
+    const f = w().__test_settingsHarmonyHostField();
+    f.select.value = "https://harmony.mybrainz.dev";
+    change(f.select);
+    expect(prefs().getHost()).toBe("https://harmony.mybrainz.dev");
+    expect(w().document.cookie).toContain("harmony_host=");
+    expect(f.status.textContent).toContain("harmony.mybrainz.dev");
+  });
+
+  test("Custom… reveals the input and saves a normalized host on change", () => {
+    const f = w().__test_settingsHarmonyHostField();
+    f.select.value = "custom";
+    change(f.select);
+    expect(f.customInput.style.display).toBe("");
+    // Choosing Custom alone doesn't change the saved host
+    expect(prefs().getHost()).toBe("https://harmony.pulsewidth.org.uk");
+    f.customInput.value = "harmony.example.org/";
+    change(f.customInput);
+    expect(prefs().getHost()).toBe("https://harmony.example.org");
+    expect(f.customInput.value).toBe("https://harmony.example.org");
+  });
+
+  test("an invalid custom host is rejected and the previous host kept", () => {
+    prefs().setHost("https://harmony.mybrainz.dev");
+    const f = w().__test_settingsHarmonyHostField();
+    f.select.value = "custom";
+    change(f.select);
+    f.customInput.value = "ftp://nope";
+    change(f.customInput);
+    expect(prefs().getHost()).toBe("https://harmony.mybrainz.dev");
+    expect(f.status.textContent).toContain("Not a valid");
+  });
+
+  test("a saved custom host pre-selects Custom… with the input filled", () => {
+    prefs().setHost("https://harmony.example.org");
+    const f = w().__test_settingsHarmonyHostField();
+    expect(f.select.value).toBe("custom");
+    expect(f.customInput.value).toBe("https://harmony.example.org");
+    expect(f.customInput.style.display).toBe("");
+  });
+
+  test("renderSettings includes the Harmony host picker", async () => {
+    const main = w().document.createElement("div");
+    w().document.body.appendChild(main);
+    w().fetch.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ check_storefronts: ["jp"] }) });
+    await w().__test_renderSettings(main);
+    expect(main.querySelector("#cfg-harmony-host")).not.toBeNull();
+    main.remove();
+  });
+});
