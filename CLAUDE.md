@@ -71,7 +71,7 @@ The frontend has no build step. JS is split into modules loaded via `<script>` t
 
 ```
 utils.js          — API helpers, DOM ($, el), sanitizeHtml, WatchlistPrefs,
-                    ReleasesPrefs, ReleaseInfoPrefs, date/time
+                    ReleasesPrefs, ReleaseInfoPrefs, HarmonyPrefs, date/time
                     utils, RELEASE_TYPE_LABELS/ORDER, FORMAT_LABELS,
                     COLLECTION_STATUS_LABELS/TRANSITIONS, debounce, tracklistsDiffer,
                     trackDateRelation, summarizeTrackInfo
@@ -221,7 +221,7 @@ AM_DB_PATH=/path/to/custom.db uv run python server.py
 
 The admin page (`/#/admin`, `page-admin.js`) and background scanner (`seeding.py`) help seed missing releases into MusicBrainz.
 
-- **No API key required.** The MusicBrainz `/ws/2` web service is open for reads; it only needs a descriptive `User-Agent` (already set in `musicbrainz.py`) and a ~1 req/sec rate limit. Seeding itself happens in the browser via **Harmony** (`harmony.pulsewidth.org.uk`) using the user's own MusicBrainz login — the server never submits edits.
+- **No API key required.** The MusicBrainz `/ws/2` web service is open for reads; it only needs a descriptive `User-Agent` (already set in `musicbrainz.py`) and a ~1 req/sec rate limit. Seeding itself happens in the browser via **Harmony** (default `harmony.pulsewidth.org.uk`) using the user's own MusicBrainz login — the server never submits edits. The Harmony host is a per-browser preference, not server config: `HarmonyPrefs` in `utils.js` keeps it in a `harmony_host` cookie (presets in `HARMONY_HOST_PRESETS`, incl. the `harmony.mybrainz.dev` fallback, or any custom http(s) URL), set from the Settings page; always build links with `buildHarmonyUrl` (`components.js`), never hardcode the host.
 - **`musicbrainz.py`** is the only place that calls `/ws/2`. A module-level lock enforces the rate limit across the scanner thread and on-demand Flask requests; 503s back off exponentially and eventually raise `MusicBrainzRateLimitError`.
 - **Scanner (`seeding.py`)** runs two phases per cycle, in small batches, at most once per `mb_artist_recheck_days` per artist: (1) suggest artist MBIDs for watchlist artists missing one (queued for approval — never auto-linked); (2) for artists with an MBID, flag albums that need seeding (excluding singles — Apple Music groups singles and EPs under one `singles-eps` type, so singles are detected by the `<Name> - Single` title suffix; EPs are kept). It reads only local DB data — never re-queries Apple Music — and skips albums already confirmed present. Matching first tries the linked artist's own MusicBrainz release-groups (title match, then barcode/edition check) as a cheap fast path; **before flagging**, it falls back to the same authoritative global lookup the album card uses (`musicbrainz.lookup_barcode` then `musicbrainz.search_release`), so releases credited to a different artist entity or typed outside album/EP aren't wrongly flagged. A manual scan (`POST /api/admin/scan`, the admin "Scan now" button) forces `force=True`, ignoring the weekly recheck window so stale flags can be re-verified immediately.
 - **Seed state** lives on `albums` (`mb_seed_status`, `mb_release_mbid`, `mb_checked_at`, `hidden_from_seeding`); per-artist scan timestamps in `mb_scan_state`; the MBID approval queue in `artist_mbid_suggestions`.

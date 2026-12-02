@@ -739,3 +739,44 @@ describe("ReleaseInfoPrefs", () => {
     expect(ctx.appWindow.__test_ReleaseInfoPrefs.isCollapsed()).toBe(false);
   });
 });
+
+describe("HarmonyPrefs", () => {
+  const prefs = () => ctx.appWindow.__test_HarmonyPrefs;
+  afterEach(() => prefs().reset());
+
+  test("defaults to the pulsewidth host with no cookie", () => {
+    expect(prefs().getHost()).toBe("https://harmony.pulsewidth.org.uk");
+    expect(ctx.appWindow.__test_HARMONY_DEFAULT_HOST).toBe("https://harmony.pulsewidth.org.uk");
+  });
+
+  test("setHost stores the normalized host in a cookie", () => {
+    expect(prefs().setHost("https://harmony.mybrainz.dev/")).toBe("https://harmony.mybrainz.dev");
+    expect(ctx.appWindow.document.cookie).toContain("harmony_host=" + encodeURIComponent("https://harmony.mybrainz.dev"));
+    expect(prefs().getHost()).toBe("https://harmony.mybrainz.dev");
+  });
+
+  test("normalize adds https://, keeps paths, strips query/hash and trailing slashes", () => {
+    expect(prefs().normalize("harmony.example.org")).toBe("https://harmony.example.org");
+    expect(prefs().normalize("  http://host:8000/harmony//?x=1#y ")).toBe("http://host:8000/harmony");
+  });
+
+  test("normalize rejects empty and non-http(s) values", () => {
+    expect(prefs().normalize("")).toBeNull();
+    expect(prefs().normalize("   ")).toBeNull();
+    expect(prefs().normalize("javascript://alert(1)")).toBeNull();
+    expect(prefs().normalize("ftp://host")).toBeNull();
+    expect(prefs().normalize("http://")).toBeNull();
+  });
+
+  test("setHost with an invalid value saves nothing", () => {
+    prefs().setHost("https://harmony.mybrainz.dev");
+    expect(prefs().setHost("ftp://nope")).toBeNull();
+    expect(prefs().getHost()).toBe("https://harmony.mybrainz.dev");
+  });
+
+  test("reset clears the cookie back to the default", () => {
+    prefs().setHost("https://harmony.mybrainz.dev");
+    prefs().reset();
+    expect(prefs().getHost()).toBe("https://harmony.pulsewidth.org.uk");
+  });
+});

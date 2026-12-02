@@ -90,6 +90,78 @@ function bindSettingsToggle(checkbox, target) {
   sync();
 }
 
+// Harmony host picker: presets + "Custom…" free-text. Saved straight to a
+// browser cookie (HarmonyPrefs) on change — it's a per-browser preference,
+// not server config, so the Save Config button doesn't touch it.
+function settingsHarmonyHostField() {
+  const group = el("div");
+  group.style.cssText = "display:flex;flex-direction:column;gap:8px;";
+  const labelEl = el("label", "", "Harmony Host");
+  labelEl.style.fontWeight = "600";
+  labelEl.htmlFor = "cfg-harmony-host";
+  group.appendChild(labelEl);
+  const descEl = el(
+    "p", "",
+    "Harmony instance the seeding buttons open (album modal and Admin page). " +
+    "Saved in this browser's cookies, not the server config.",
+  );
+  descEl.style.cssText = "font-size:12px;color:var(--text-dim);margin:0;";
+  group.appendChild(descEl);
+
+  const select = el("select", "search-input");
+  select.id = "cfg-harmony-host";
+  select.style.maxWidth = "360px";
+  HARMONY_HOST_PRESETS.forEach(p => {
+    const opt = el("option", "", p.label);
+    opt.value = p.url;
+    select.appendChild(opt);
+  });
+  const customOpt = el("option", "", "Custom…");
+  customOpt.value = "custom";
+  select.appendChild(customOpt);
+  group.appendChild(select);
+
+  const customInput = el("input", "search-input");
+  customInput.type = "text";
+  customInput.placeholder = "e.g. https://harmony.example.org";
+  customInput.style.maxWidth = "360px";
+  group.appendChild(customInput);
+
+  const status = el("p", "");
+  status.style.cssText = "font-size:12px;color:var(--text-secondary);margin:0;";
+  group.appendChild(status);
+
+  const showCurrent = () => { status.textContent = `Using ${HarmonyPrefs.getHost()}`; };
+  const current = HarmonyPrefs.getHost();
+  const isPreset = HARMONY_HOST_PRESETS.some(p => p.url === current);
+  select.value = isPreset ? current : "custom";
+  customInput.value = isPreset ? "" : current;
+  customInput.style.display = isPreset ? "none" : "";
+  showCurrent();
+
+  select.addEventListener("change", () => {
+    if (select.value === "custom") {
+      customInput.style.display = "";
+      customInput.focus();
+      return;
+    }
+    customInput.style.display = "none";
+    HarmonyPrefs.setHost(select.value);
+    showCurrent();
+  });
+  customInput.addEventListener("change", () => {
+    const saved = HarmonyPrefs.setHost(customInput.value);
+    if (!saved) {
+      status.textContent = `Not a valid http(s) URL — still using ${HarmonyPrefs.getHost()}`;
+      return;
+    }
+    customInput.value = saved;
+    showCurrent();
+  });
+
+  return { group, select, customInput, status };
+}
+
 // ---------------------------------------------------------------------------
 // Page: Settings
 // ---------------------------------------------------------------------------
@@ -317,6 +389,10 @@ async function renderSettings(main) {
   mbExtra.appendChild(mbRecheckGroup);
 
   bindSettingsToggle(mbCb, mbExtra);
+
+  // Harmony host — always shown: the modal's Harmony buttons don't depend on
+  // the background scanner being enabled.
+  form.appendChild(settingsHarmonyHostField().group);
 
   // ---------------------------------------------------------------------
   // Section: CLI Scheduler — same enable/reveal pattern as MusicBrainz.

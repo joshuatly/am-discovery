@@ -43,6 +43,16 @@ describe("Admin page", () => {
     expect(url).not.toContain("musicbrainz=");
   });
 
+  test("buildHarmonyUrl uses the host saved in HarmonyPrefs", () => {
+    ctx.appWindow.__test_HarmonyPrefs.setHost("https://harmony.mybrainz.dev");
+    try {
+      const url = ctx.appWindow.__test_buildHarmonyUrl("A1", "tw", "12345", ["tw"]);
+      expect(url.startsWith("https://harmony.mybrainz.dev/release?")).toBe(true);
+    } finally {
+      ctx.appWindow.__test_HarmonyPrefs.reset();
+    }
+  });
+
   test("buildHarmonyUrl tolerates a missing UPC", () => {
     const url = ctx.appWindow.__test_buildHarmonyUrl("A1", "tw", null, []);
     expect(url).toContain("gtin=");

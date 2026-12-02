@@ -115,14 +115,15 @@ function sfChipHtml(sf, extraStyle = "", preferredSf = null) {
 }
 
 // Build a Harmony seed URL for an album in a given storefront.
-// Mirrors the modal's Harmony button so the admin page produces identical links.
+// Shared by the album modal and the admin page; the host is the user's
+// HarmonyPrefs choice (cookie), defaulting to HARMONY_DEFAULT_HOST.
 function buildHarmonyUrl(storeAdamId, storefront, upc, regions) {
   const amUrl = `https://music.apple.com/${storefront}/album/${storeAdamId}`;
   const params = new URLSearchParams({ url: amUrl });
   params.set("gtin", upc || "");
   params.set("region", (regions || []).map(s => s.toUpperCase()).join(","));
   params.set("category", "preferred");
-  return `https://harmony.pulsewidth.org.uk/release?${params.toString()}`;
+  return `${HarmonyPrefs.getHost()}/release?${params.toString()}`;
 }
 
 function sfChips(storefronts, preferredSf = null) {

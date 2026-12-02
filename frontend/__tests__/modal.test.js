@@ -164,6 +164,26 @@ describe("openModal MusicBrainz and Harmony sections", () => {
     // region should be uppercased configured storefronts
     expect(url.searchParams.get("region")).toBe("US,JP,HK");
   });
+
+  test("Harmony buttons follow the host chosen in HarmonyPrefs", async () => {
+    ctx.appWindow.fetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve(albumData),
+    });
+    ctx.appWindow.__test_state.metadataStorefront = "us";
+    ctx.appWindow.__test_state.configuredStorefronts = ["us"];
+    ctx.appWindow.__test_HarmonyPrefs.setHost("https://harmony.mybrainz.dev");
+    try {
+      await ctx.appWindow.openModal("12345");
+      const body = ctx.appWindow.document.getElementById("modal-body");
+      const harmonySection = Array.from(body.querySelectorAll(".cli-scheduler-section"))
+        .find(s => s.querySelector(".cli-scheduler-label").textContent === "Harmony");
+      const btn = harmonySection.querySelector(".btn-cli-sf");
+      expect(btn.href.startsWith("https://harmony.mybrainz.dev/release?")).toBe(true);
+    } finally {
+      ctx.appWindow.__test_HarmonyPrefs.reset();
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------

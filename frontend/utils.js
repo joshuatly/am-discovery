@@ -108,6 +108,51 @@ const ReleaseInfoPrefs = {
   },
 };
 
+// Harmony (browser-side MusicBrainz seeding) host — a per-browser
+// preference kept in a cookie, not server config: seeding runs in the user's
+// own browser with their own MusicBrainz login. Any http(s) URL is accepted;
+// the presets are just shortcuts in the Settings picker.
+const HARMONY_DEFAULT_HOST = "https://harmony.pulsewidth.org.uk";
+const HARMONY_HOST_PRESETS = [
+  { url: HARMONY_DEFAULT_HOST, label: "harmony.pulsewidth.org.uk (default)" },
+  { url: "https://harmony.mybrainz.dev", label: "harmony.mybrainz.dev (fallback)" },
+];
+const HarmonyPrefs = {
+  COOKIE: "harmony_host",
+  // Trim, default the scheme to https://, drop query/hash and trailing
+  // slashes. Returns null for anything that isn't a usable http(s) URL.
+  normalize(raw) {
+    let s = String(raw || "").trim();
+    if (!s) return null;
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `https://${s}`;
+    let u;
+    try { u = new URL(s); } catch { return null; }
+    if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname) return null;
+    return u.origin + u.pathname.replace(/\/+$/, "");
+  },
+  getHost() {
+    try {
+      const prefix = `${this.COOKIE}=`;
+      const hit = document.cookie.split(";").map(c => c.trim()).find(c => c.startsWith(prefix));
+      if (hit) return this.normalize(decodeURIComponent(hit.slice(prefix.length))) || HARMONY_DEFAULT_HOST;
+    } catch {}
+    return HARMONY_DEFAULT_HOST;
+  },
+  // Saves the host (one-year cookie). Returns the normalized host, or null
+  // (nothing saved) when the value is invalid.
+  setHost(raw) {
+    const host = this.normalize(raw);
+    if (!host) return null;
+    try {
+      document.cookie = `${this.COOKIE}=${encodeURIComponent(host)}; path=/; max-age=31536000; SameSite=Lax`;
+    } catch {}
+    return host;
+  },
+  reset() {
+    try { document.cookie = `${this.COOKIE}=; path=/; max-age=0; SameSite=Lax`; } catch {}
+  },
+};
+
 function formatDate(d) {
   if (!d || d === "Unknown") return "—";
   if (/^\d{4}-00-00/.test(d)) return d.slice(0, 4);

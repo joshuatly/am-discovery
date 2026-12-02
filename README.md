@@ -276,7 +276,7 @@ Each event has its own Apprise URL, notification type (info/success/warning/fail
 The **Admin** page (`/#/admin`) helps get your watched artists' releases into [MusicBrainz](https://musicbrainz.org/):
 
 - **Artists tab** — links watchlist artists to a MusicBrainz artist MBID. The app suggests candidates (individually or via a bulk background search); you approve or deny each. Nothing is auto-linked.
-- **Releases tab** — lists releases flagged as missing from MusicBrainz. A background scanner cross-checks each watched artist's catalog against MusicBrainz and flags gaps. Actual seeding happens in your browser via [Harmony](https://harmony.pulsewidth.org.uk/) using your own MusicBrainz login — the server never submits edits.
+- **Releases tab** — lists releases flagged as missing from MusicBrainz. A background scanner cross-checks each watched artist's catalog against MusicBrainz and flags gaps. Actual seeding happens in your browser via [Harmony](https://harmony.pulsewidth.org.uk/) using your own MusicBrainz login — the server never submits edits. The Harmony instance is selectable under **Settings → Harmony Host** (default `harmony.pulsewidth.org.uk`, fallback `harmony.mybrainz.dev`, or any custom URL) and is remembered in a browser cookie.
 
 No MusicBrainz API key is required; the read-only `/ws/2` web service only needs a descriptive User-Agent and ~1 req/sec rate limiting, both handled automatically. Tune the scanner with the `mb_scan_*` and `mb_artist_recheck_days` config keys.
 
