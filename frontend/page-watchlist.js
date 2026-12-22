@@ -51,9 +51,15 @@ async function renderWatchlist(main, preferredSourceFilter = "", collectionStatu
     return;
   }
 
-  // Sync watchedIds from the unfiltered list result (watchlist page always has full data)
-  state.watchedIds = new Set(list.map(a => a.artist_id));
-  state.watchedIdsLoaded = true;
+  // Sync watchedIds, but only from an unfiltered list: the filters run on the
+  // server, so a filtered list would make every other watched artist look
+  // unwatched across the app (and clicking Watch would then overwrite its settings).
+  if (!preferredSourceFilter && !collectionStatusFilter) {
+    state.watchedIds = new Set(list.map(a => a.artist_id));
+    state.watchedIdsLoaded = true;
+  } else {
+    await loadWatchedIds();
+  }
 
   // Filter by preferred source
   if (state.configuredStorefronts === null) {
