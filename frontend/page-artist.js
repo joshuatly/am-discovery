@@ -142,7 +142,9 @@ async function renderArtist(main, artistId) {
   const srcSelect = document.createElement("select");
   srcSelect.className = "src-select";
 
+  let _savedPs = null;
   function buildSrcOptions(currentPs) {
+    _savedPs = currentPs || null;
     srcSelect.innerHTML = "";
     const noneOpt = document.createElement("option");
     noneOpt.value = "";
@@ -162,7 +164,13 @@ async function renderArtist(main, artistId) {
 
   srcSelect.addEventListener("change", async () => {
     const val = srcSelect.value || null;
-    await API.patch(`/api/watchlist/${artistId}`, { preferred_source: val });
+    try {
+      await API.patch(`/api/watchlist/${artistId}`, { preferred_source: val });
+      _savedPs = val;
+    } catch {
+      alert("Failed to update preferred source");
+      buildSrcOptions(_savedPs);
+    }
   });
 
   srcWrap.appendChild(srcSelect);

@@ -7,19 +7,28 @@
 // ---------------------------------------------------------------------------
 // API helpers
 // ---------------------------------------------------------------------------
+// Throws on an error status, with the server's message when it sent one, so that
+// callers' catch blocks run instead of reporting a rejected save as saved.
+async function jsonOrThrow(r) {
+  const body = await r.json().catch(() => null);
+  if (!r.ok) throw new Error((body && body.error) || `HTTP ${r.status}`);
+  return body;
+}
+
 const API = {
   async get(path) {
     const r = await fetch(path);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return r.json();
   },
+  // Returns the body even for an error status: callers read `error` from it.
   async post(path, body) {
     const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     return r.json();
   },
   async put(path, body) {
     const r = await fetch(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    return r.json();
+    return jsonOrThrow(r);
   },
   async del(path) {
     const r = await fetch(path, { method: "DELETE" });
@@ -27,7 +36,7 @@ const API = {
   },
   async patch(path, body) {
     const r = await fetch(path, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    return r.json();
+    return jsonOrThrow(r);
   },
 };
 

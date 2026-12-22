@@ -743,3 +743,51 @@ describe("renderArtist Discover Similar", () => {
     expect(empty.textContent).toMatch(/Rate limited/i);
   });
 });
+
+// ---------------------------------------------------------------------------
+// A save the server rejects must not look saved
+// ---------------------------------------------------------------------------
+
+describe("renderArtist rejected saves", () => {
+  const win = () => ctx.appWindow;
+  let main;
+
+  beforeEach(async () => {
+    main = win().document.createElement("div");
+    win().document.getElementById("main-content").appendChild(main);
+    win().__test_state.watchedIds = new (win().Set)(["ART99"]);
+    win().__test_state.watchedIdsLoaded = true;
+    win().__test_state.configuredStorefronts = ["jp", "tw"];
+    win().alert = jest.fn();
+    win().fetch.mockImplementation((url, opts) => {
+      if (opts?.method === "PATCH") {
+        return Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve({ error: "nope" }) });
+      }
+      const body = url === "/api/watchlist/ART99"
+        ? { artist_id: "ART99", name: "A", preferred_source: "jp", collection_status: "new" }
+        : url === "/api/system/config"
+          ? { check_storefronts: ["jp", "tw"], home_storefront: "jp" }
+          : { artist_id: "ART99", artist_name: "A", watched: true, releases: [] };
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+    });
+    await win().__test_renderArtist(main, "ART99");
+    await new Promise(r => setTimeout(r, 50));
+  });
+
+  afterEach(() => {
+    main.remove();
+    win().fetch.mockReset();
+    win().__test_state.watchedIds = new (win().Set)();
+    win().__test_state.watchedIdsLoaded = false;
+  });
+
+  test("the preferred storefront goes back to the saved one", async () => {
+    const select = main.querySelector(".src-select");
+    expect(select.value).toBe("jp");
+    select.value = "";
+    select.dispatchEvent(new (win().Event)("change"));
+    await new Promise(r => setTimeout(r, 20));
+    expect(win().alert).toHaveBeenCalled();
+    expect(select.value).toBe("jp");
+  });
+});
