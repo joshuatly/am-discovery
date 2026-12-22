@@ -29,7 +29,7 @@ import uuid
 from datetime import datetime, timedelta
 
 import db
-from config import CONFIG_LOCK, format_local_date, format_local_time, load_config, save_config
+from config import CONFIG_LOCK, format_local_date, format_local_time, interval_sec, load_config, save_config
 
 logger = logging.getLogger(__name__)
 
@@ -624,7 +624,7 @@ def _run_scan() -> None:
     global _last_notify_at
     try:
         cfg = load_config()
-        interval_sec = max(60, int(cfg.get("notification_scan_interval_minutes", 10)) * 60)
+        interval = _scan_interval_sec()
         max_age_days = max(0, int(cfg.get("notification_max_release_age_days", 7)))
         now = int(time.time())
 
@@ -634,7 +634,7 @@ def _run_scan() -> None:
         )
 
         rows = db.get_albums_first_seen_after(
-            since_ts=now - interval_sec,
+            since_ts=now - interval,
             min_release_date=min_release_date,
         )
         fired = 0
@@ -657,7 +657,7 @@ def _run_scan() -> None:
         _last_notify_at = now
         logger.info(
             "[notifications] scan complete (window=%ds rows=%d fired=%d)",
-            interval_sec,
+            interval,
             len(rows),
             fired,
         )
@@ -667,17 +667,20 @@ def _run_scan() -> None:
         _schedule_next_scan()
 
 
+def _scan_interval_sec() -> int:
+    return max(60, int(interval_sec("notification_scan_interval_minutes", 60)))
+
+
 def _schedule_next_scan() -> None:
     global _scan_timer
-    cfg = load_config()
-    interval_sec = max(60, int(cfg.get("notification_scan_interval_minutes", 10)) * 60)
+    interval = _scan_interval_sec()
     with _scan_lock:
         if _scan_timer:
             _scan_timer.cancel()
-        _scan_timer = threading.Timer(interval_sec, _run_scan)
+        _scan_timer = threading.Timer(interval, _run_scan)
         _scan_timer.daemon = True
         _scan_timer.start()
-    logger.debug("[notifications] next scan in %ds", interval_sec)
+    logger.debug("[notifications] next scan in %ds", interval)
 
 
 def init_scanner() -> None:

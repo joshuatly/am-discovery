@@ -25,7 +25,7 @@ import time
 
 import db
 import musicbrainz as mb
-from config import load_config
+from config import interval_sec, load_config
 
 logger = logging.getLogger(__name__)
 
@@ -216,12 +216,16 @@ def _do_scan(force: bool = False):
 
 def _schedule_next(override_delay=None):
     global _timer
-    cfg = load_config()
-    if not cfg.get("mb_scan_enabled", True):
+    try:
+        enabled = load_config().get("mb_scan_enabled", True)
+    except (OSError, ValueError) as e:
+        # Keep the timer alive; the next cycle does no work until config.json is readable.
+        logger.error("[Seeding] Cannot read config.json (%s); trying again next cycle", e)
+        enabled = True
+    if not enabled:
         logger.info("[Seeding] Scanner disabled; not scheduling")
         return
-    interval_sec = cfg.get("mb_scan_interval_minutes", 60) * 60
-    delay = override_delay if override_delay is not None else interval_sec
+    delay = override_delay if override_delay is not None else interval_sec("mb_scan_interval_minutes", 60)
     with _lock:
         if _timer:
             _timer.cancel()
@@ -322,11 +326,11 @@ def init_scheduler():
     if not cfg.get("mb_scan_enabled", True):
         logger.info("[Seeding] Scanner disabled in config")
         return
-    interval_min = cfg.get("mb_scan_interval_minutes", 60)
-    logger.info("[Seeding] Starting MusicBrainz seeding scanner (every %d minutes)", interval_min)
+    interval = interval_sec("mb_scan_interval_minutes", 60)
+    logger.info("[Seeding] Starting MusicBrainz seeding scanner (every %d minutes)", interval / 60)
     # First cycle after a short delay so startup polling isn't competing for the
     # MusicBrainz rate budget the instant the server boots.
-    _schedule_next(override_delay=min(interval_min * 60, 120))
+    _schedule_next(override_delay=min(interval, 120))
 
 
 def is_running() -> bool:

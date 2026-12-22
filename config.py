@@ -7,6 +7,7 @@ All code that reads or writes config.json lives here so that both the server
 import copy
 import json
 import logging
+import math
 import os
 import threading
 from datetime import UTC, datetime
@@ -78,6 +79,25 @@ def load_config() -> dict:
 def save_config(cfg: dict) -> None:
     with CONFIG_LOCK, open(CONFIG_PATH, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2, ensure_ascii=False)
+
+
+def interval_sec(key: str, unit_sec: int) -> float:
+    """Return the interval setting ``key`` in seconds, for arming a scheduler timer.
+
+    Never raises, and never returns zero or less. Each scheduler re-arms its own
+    timer after a run, so an exception there would stop it until a restart, and a
+    zero delay would poll upstream in a tight loop. An unreadable config.json (e.g.
+    one being edited by hand) or an unusable value falls back to the default.
+    """
+    default = _DEFAULTS[key]
+    try:
+        value = float(load_config().get(key, default))
+        if not (math.isfinite(value) and value > 0):
+            raise ValueError(f"{value} is not a positive number")
+    except (OSError, ValueError, TypeError) as e:
+        logger.error("Cannot use %s from config.json (%s); using the default of %s", key, e, default)
+        value = default
+    return value * unit_sec
 
 
 def _local_tz() -> ZoneInfo:

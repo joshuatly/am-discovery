@@ -26,7 +26,7 @@ from api_system import system_bp
 from api_utility import api_bp
 from api_watchlist import watchlist_bp
 from client import AppleMusicClient, RateLimitError, album_info_ok
-from config import CONFIG_PATH, format_local_time, load_config, save_config  # noqa: F401
+from config import CONFIG_PATH, format_local_time, interval_sec, load_config, save_config  # noqa: F401
 
 # ---------------------------------------------------------------------------
 # App setup
@@ -273,9 +273,7 @@ def _do_poll():
 
 def _schedule_next(override_delay=None):
     global _next_run_at, _poll_timer
-    cfg = load_config()
-    interval_sec = cfg.get("newrelease_poll_interval_days", 1) * 86400
-    delay = override_delay if override_delay is not None else interval_sec
+    delay = override_delay if override_delay is not None else interval_sec("newrelease_poll_interval_days", 86400)
     _next_run_at = time.time() + delay
     with _scheduler_lock:
         if _poll_timer:
@@ -309,14 +307,13 @@ def reschedule_after_config_change():
     """
     if _is_running:
         return
-    cfg = load_config()
-    interval_sec = cfg.get("newrelease_poll_interval_days", 1) * 86400
+    interval = interval_sec("newrelease_poll_interval_days", 86400)
     last_run = db.get_last_run()
     if last_run and last_run.get("ran_at"):
         elapsed = time.time() - last_run["ran_at"]
-        delay = max(0.0, interval_sec - elapsed)
+        delay = max(0.0, interval - elapsed)
     else:
-        delay = interval_sec
+        delay = interval
     _schedule_next(override_delay=delay)
 
 
@@ -441,8 +438,7 @@ def _do_watchlist_poll():
 
         try:
             now = time.time()
-            interval_min = cfg.get("watchlist_poll_interval_minutes", 10)
-            next_run_ts = now + interval_min * 60
+            next_run_ts = now + interval_sec("watchlist_poll_interval_minutes", 60)
             pending_count = db.count_artists_needing_refresh(refresh_days)
             db.log_watchlist_run(
                 batch_size=len(artists),
@@ -473,9 +469,7 @@ def _do_watchlist_poll():
 
 def _schedule_watchlist_next(override_delay=None):
     global _watchlist_timer
-    cfg = load_config()
-    interval_sec = cfg.get("watchlist_poll_interval_minutes", 10) * 60
-    delay = override_delay if override_delay is not None else interval_sec
+    delay = override_delay if override_delay is not None else interval_sec("watchlist_poll_interval_minutes", 60)
     with _watchlist_lock:
         if _watchlist_timer:
             _watchlist_timer.cancel()
@@ -571,18 +565,17 @@ def init_scheduler():
     apple_client.set_token_failure_handler(_notify_auth_failed)
     AppleMusicClient.refresh_token_on_startup()
 
-    cfg = load_config()
-    interval_sec = cfg.get("newrelease_poll_interval_days", 1) * 86400
+    interval = interval_sec("newrelease_poll_interval_days", 86400)
 
     last_run = db.get_last_run()
     should_poll_now = True
-    delay = interval_sec
+    delay = interval
 
     if last_run and last_run.get("ran_at"):
         elapsed = time.time() - last_run["ran_at"]
-        if elapsed < interval_sec:
+        if elapsed < interval:
             should_poll_now = False
-            delay = interval_sec - elapsed
+            delay = interval - elapsed
 
     if should_poll_now:
         logger.info("Starting initial poll...")
@@ -591,8 +584,7 @@ def init_scheduler():
         logger.info("Last poll was recent, scheduling next poll in %.1f minutes...", delay / 60)
         _schedule_next(override_delay=delay)
 
-    watchlist_interval = cfg.get("watchlist_poll_interval_minutes", 10) * 60
-    logger.info("Starting watchlist polling (every %.1f minutes)...", watchlist_interval / 60)
+    logger.info("Starting watchlist polling...")
     _schedule_watchlist_next()
 
     seeding.init_scheduler()

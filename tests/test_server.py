@@ -834,3 +834,64 @@ class TestWatchlistPollFailures(ServerTestCase):
         ok = ([], {"name": "ok"})
         self.assertEqual(self._poll({"A0": RateLimitError("429"), "A1": ok, "A2": ok}), ["A0"])
         self.assertEqual(self._poll({"A0": ok, "A1": ok, "A2": ok}), ["A0", "A1", "A2"])
+
+
+class TestSchedulersSurviveBadConfig(ServerTestCase):
+    """Every scheduler re-arms its own timer, so re-arming must work whatever config.json holds."""
+
+    def _armed_delays(self):
+        import notifications
+        import seeding
+        import server
+
+        delays = {}
+        for name, module, arm in (
+            ("discovery", server, server._schedule_next),
+            ("watchlist", server, server._schedule_watchlist_next),
+            ("seeding", seeding, seeding._schedule_next),
+            ("notifications", notifications, notifications._schedule_next_scan),
+        ):
+            with patch.object(module.threading, "Timer") as timer:
+                arm()
+            delays[name] = timer.call_args.args[0]
+        server._poll_timer = server._watchlist_timer = seeding._timer = notifications._scan_timer = None
+        return delays
+
+    _DEFAULT_DELAYS = {"discovery": 86400, "watchlist": 600, "seeding": 3600, "notifications": 600}
+
+    def test_unreadable_config_falls_back_to_defaults(self):
+        import config
+
+        with open(config.CONFIG_PATH, "w") as f:
+            f.write('{"check_storefronts": [')
+        self.assertEqual(self._armed_delays(), self._DEFAULT_DELAYS)
+
+    def test_unusable_intervals_fall_back_to_defaults(self):
+        import config
+
+        keys = (
+            "newrelease_poll_interval_days",
+            "watchlist_poll_interval_minutes",
+            "mb_scan_interval_minutes",
+            "notification_scan_interval_minutes",
+        )
+        for bad in (None, 0, -5, "soon", float("inf")):
+            with self.subTest(value=bad):
+                config.save_config({"mb_scan_enabled": True, **dict.fromkeys(keys, bad)})
+                self.assertEqual(self._armed_delays(), self._DEFAULT_DELAYS)
+
+    def test_valid_intervals_including_fractions_are_used(self):
+        import config
+
+        config.save_config(
+            {
+                "mb_scan_enabled": True,
+                "newrelease_poll_interval_days": 0.5,
+                "watchlist_poll_interval_minutes": 3,
+                "mb_scan_interval_minutes": 90,
+                "notification_scan_interval_minutes": 5,
+            }
+        )
+        self.assertEqual(
+            self._armed_delays(), {"discovery": 43200, "watchlist": 180, "seeding": 5400, "notifications": 300}
+        )
