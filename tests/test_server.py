@@ -1001,3 +1001,27 @@ class TestMainStartsSchedulersOnce(ServerTestCase):
     def test_debug_starts_them_only_in_the_reloader_child(self):
         self.assertEqual(self._main(["--debug"], {}), 0)
         self.assertEqual(self._main(["--debug"], {"WERKZEUG_RUN_MAIN": "true"}), 1)
+
+
+class TestParallelRequests(ServerTestCase):
+    """The production server answers requests in parallel (gunicorn.conf.py)."""
+
+    def test_gunicorn_uses_one_worker_with_threads(self):
+        import runpy
+
+        conf = runpy.run_path(os.path.join(os.path.dirname(__file__), "..", "gunicorn.conf.py"))
+        self.assertEqual(conf["workers"], 1)  # the schedulers run inside the process
+        self.assertEqual(conf["worker_class"], "gthread")
+        self.assertGreater(conf["threads"], 1)
+
+    def test_only_one_of_two_simultaneous_refreshes_starts_a_poll(self):
+        import server
+
+        started = []
+        self.addCleanup(setattr, server, "_is_running", False)
+        server._is_running = False
+        with patch("server.threading.Thread") as thread, patch("server.apple_client.reset_token_refresh"):
+            thread.return_value.start.side_effect = lambda: started.append(1)  # not running its body yet
+            statuses = [self.client.post("/api/system/refresh").status_code for _ in range(2)]
+        self.assertEqual(statuses, [200, 409])
+        self.assertEqual(len(started), 1)

@@ -88,7 +88,7 @@ uv run gunicorn -c gunicorn.conf.py "wsgi:app"
 
 This listens on `127.0.0.1:8000`, reachable from the same machine only. Set `PORT` (e.g. `PORT=5000`) to listen on that port on all interfaces, as the Docker image does. The app has no login, so only do that on a network you trust.
 
-`wsgi.py` is the WSGI entry point — it imports the Flask app and starts the background polling scheduler. `gunicorn.conf.py` pins the worker count to 1 (required because the scheduler runs as an in-process background thread).
+`wsgi.py` is the WSGI entry point — it imports the Flask app and starts the background polling scheduler. `gunicorn.conf.py` pins the worker count to 1 (required because the scheduler runs as an in-process background thread) and serves requests on 8 threads, so one slow Apple Music lookup doesn't hold up the rest.
 
 On first start the server will:
 1. Create a fresh SQLite database

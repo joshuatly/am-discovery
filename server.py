@@ -285,9 +285,17 @@ def _schedule_next(override_delay=None):
 
 
 def trigger_poll_now():
-    """Cancel any pending timer and run immediately in a thread."""
-    global _poll_timer, _next_run_at
+    """Cancel any pending timer and run immediately in a thread.
+
+    Returns False, and does nothing, if a poll is already running.
+    """
+    global _poll_timer, _next_run_at, _is_running
     with _scheduler_lock:
+        # Claimed here, not when the thread gets going: requests are served in
+        # parallel, so two quick clicks on Refresh could otherwise start two polls.
+        if _is_running:
+            return False
+        _is_running = True
         if _poll_timer:
             _poll_timer.cancel()
             _poll_timer = None
@@ -296,6 +304,7 @@ def trigger_poll_now():
     _next_run_at = time.time()
     t = threading.Thread(target=_do_poll, daemon=True)
     t.start()
+    return True
 
 
 def reschedule_after_config_change():

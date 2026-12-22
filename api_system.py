@@ -103,7 +103,8 @@ def api_refresh():
     if srv._is_running:
         return jsonify({"ok": False, "message": "Poll already in progress"}), 409
     apple_client.reset_token_refresh()
-    srv.trigger_poll_now()
+    if srv.trigger_poll_now() is False:
+        return jsonify({"ok": False, "message": "Poll already in progress"}), 409
     return jsonify({"ok": True, "message": "Poll triggered"})
 
 
