@@ -293,7 +293,7 @@ async function renderWatchlist(main, preferredSourceFilter = "", collectionStatu
 
     if (!grid.children.length) {
       if (q) {
-        grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><div class="empty-icon">🔍</div><div class="empty-title">No results for "${q}"</div></div>`;
+        grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><div class="empty-icon">🔍</div><div class="empty-title">No results for "${escapeHtml(q)}"</div></div>`;
       } else {
         grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><div class="empty-icon">⭐</div><div class="empty-title">Watchlist is empty</div></div>`;
       }

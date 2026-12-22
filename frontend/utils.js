@@ -77,6 +77,13 @@ function sanitizeHtml(html) {
   return out.innerHTML;
 }
 
+// Escape text for use inside innerHTML templates.
+function escapeHtml(text) {
+  const d = document.createElement("div");
+  d.textContent = text;
+  return d.innerHTML;
+}
+
 // localStorage helpers for watchlist preferences
 const WatchlistPrefs = {
   getSortFilter() {

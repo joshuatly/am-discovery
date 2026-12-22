@@ -92,9 +92,7 @@ async function renderNewReleases(main, page = 1, query = "", storefront = "", wa
   inp.placeholder = "Search title or artist…";
   inp.value = query;
   inp.id = "releases-search";
-  inp.addEventListener("input", debounce(e => {
-    renderNewReleases(main, 1, e.target.value.trim(), state.currentStorefront);
-  }, 350));
+  bindListSearch(main, inp, q => renderNewReleases(main, 1, q, state.currentStorefront, state.currentWatchedOnly));
   searchDiv.appendChild(inp);
   controls.appendChild(filtersDiv);
   controls.appendChild(searchDiv);
@@ -158,7 +156,7 @@ async function renderNewReleases(main, page = 1, query = "", storefront = "", wa
   gridWrap.innerHTML = "";
 
   if (!data.items.length) {
-    gridWrap.innerHTML = `<div class="empty-state"><div class="empty-icon">🔍</div><div class="empty-title">No results</div><div class="empty-desc">${query ? `No matches for "${query}"` : "Run a refresh to fetch new releases"}</div></div>`;
+    gridWrap.innerHTML = `<div class="empty-state"><div class="empty-icon">🔍</div><div class="empty-title">No results</div><div class="empty-desc">${query ? `No matches for "${escapeHtml(query)}"` : "Run a refresh to fetch new releases"}</div></div>`;
     return;
   }
 
@@ -195,9 +193,7 @@ async function renderAllReleases(main, page = 1, query = "", storefront = "", wa
   inp.type = "text";
   inp.placeholder = "Search title or artist…";
   inp.value = query;
-  inp.addEventListener("input", debounce(e => {
-    renderAllReleases(main, 1, e.target.value.trim(), storefront, watchedOnly, typeFilter);
-  }, 350));
+  bindListSearch(main, inp, q => renderAllReleases(main, 1, q, storefront, watchedOnly, typeFilter));
   searchDiv.appendChild(inp);
   controls.appendChild(filtersDiv);
   controls.appendChild(searchDiv);
