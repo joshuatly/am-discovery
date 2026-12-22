@@ -440,6 +440,16 @@ describe("arrow-key pagination", () => {
     expect(pageInfo()).toBe("Page 2 of 3");
   });
 
+  test("ignored while the artwork lightbox is open, even after its modal closed", async () => {
+    await boot("#/all", paged);
+    w.showImageLightbox("http://localhost/art.png");
+    await press("ArrowRight");
+    expect(pageInfo()).toBe("Page 1 of 3");
+    w.document.querySelector(".image-lightbox").click();
+    await press("ArrowRight");
+    expect(pageInfo()).toBe("Page 2 of 3");
+  });
+
   test("does nothing on pages without pagination", async () => {
     await boot("#/settings");
     const e = await press("ArrowRight");
