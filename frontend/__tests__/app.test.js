@@ -378,6 +378,45 @@ describe("album links", () => {
   });
 });
 
+describe("artwork lightbox layering", () => {
+  const lightbox = () => w.document.querySelector(".image-lightbox");
+  const esc = async (opts = {}) => {
+    w.document.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", ...opts }));
+    await settle();
+  };
+
+  test("Escape closes the artwork first, then the album", async () => {
+    await boot("#/all");
+    await go("#/album/111");
+    w.showImageLightbox("http://localhost/art.png");
+    await esc();
+    expect(lightbox()).toBeNull();
+    expect(overlayOpen()).toBe(true);
+    expect(w.location.hash).toBe("#/album/111");
+    await esc({ repeat: true });  // still holding the key
+    expect(overlayOpen()).toBe(true);
+    await esc();
+    expect(overlayOpen()).toBe(false);
+    expect(w.location.hash).toBe("#/all");
+  });
+
+  test("browser Back takes the artwork away with its album", async () => {
+    await boot("#/all");
+    await go("#/album/111");
+    await go("#/album/222");
+    w.showImageLightbox("http://localhost/art.png");
+    w.history.back();
+    await settle();
+    expect(modalTitle()).toBe("First Album");
+    expect(lightbox()).toBeNull();
+    w.showImageLightbox("http://localhost/art.png");
+    w.history.back();
+    await settle();
+    expect(overlayOpen()).toBe(false);
+    expect(lightbox()).toBeNull();
+  });
+});
+
 describe("arrow-key pagination", () => {
   // 3 pages at the default page size
   const paged = {
@@ -440,7 +479,7 @@ describe("arrow-key pagination", () => {
     expect(pageInfo()).toBe("Page 2 of 3");
   });
 
-  test("ignored while the artwork lightbox is open, even after its modal closed", async () => {
+  test("ignored while the artwork lightbox is open", async () => {
     await boot("#/all", paged);
     w.showImageLightbox("http://localhost/art.png");
     await press("ArrowRight");

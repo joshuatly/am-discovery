@@ -151,6 +151,7 @@ function routeAlbum(hash, albumId) {
   if (_activeRoute !== entry.bg) renderPage(entry.bg);
   else applyPageChrome(entry.bg);
 
+  closeImageLightbox();  // Back/Forward between albums with artwork enlarged
   _album = { hash, bg: entry.bg, depth: entry.depth, cold: entry.cold };
   document.title = "Album — AM Discovery";
   return Promise.resolve(openModal(albumId)).then(album => {
@@ -226,7 +227,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (e.target === $("modal-overlay")) closeAlbumModal();
   });
   document.addEventListener("keydown", e => {
-    if (e.key === "Escape" && $("modal-overlay").style.display !== "none") closeAlbumModal();
+    if (e.key !== "Escape" || e.repeat) return;
+    // One layer per press: enlarged artwork first, then the modal under it.
+    if (closeImageLightbox()) return;
+    if ($("modal-overlay").style.display !== "none") closeAlbumModal();
   });
 
   // ← / → flip pages on paginated lists

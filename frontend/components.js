@@ -198,7 +198,7 @@ function buildPagination(current, total, onPage) {
 // DOM (or the button is disabled), so extra presses are simply ignored.
 // Left alone: modified keys (Alt+← is browser Back), held-down repeats, text
 // fields and selects (arrows move the caret / option), and an open modal
-// or artwork lightbox (which can outlive the modal it was opened from).
+// or artwork lightbox.
 function handlePaginationKey(e) {
   if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
   if (e.defaultPrevented || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
