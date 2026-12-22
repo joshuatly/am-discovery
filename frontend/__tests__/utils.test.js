@@ -780,3 +780,26 @@ describe("HarmonyPrefs", () => {
     expect(prefs().getHost()).toBe("https://harmony.pulsewidth.org.uk");
   });
 });
+
+// ---------------------------------------------------------------------------
+// formatDate — partial dates and time zones
+// ---------------------------------------------------------------------------
+
+describe("formatDate partial dates and time zones", () => {
+  test.each([
+    ["1997", "1997"],
+    ["1997-05", "May 1997"],
+    ["1997-05-00", "May 1997"],
+    ["2026-04-03", "3 Apr 2026"],
+    ["2026-04-03T07:00:00Z", "3 Apr 2026"],
+  ])("%s → %s", (input, expected) => {
+    expect(ctx.appWindow.formatDate(input)).toBe(expected);
+  });
+
+  test("does not depend on the browser's time zone", () => {
+    const spy = jest.spyOn(ctx.appWindow.Date.prototype, "toLocaleDateString");
+    ctx.appWindow.formatDate("2026-04-23");
+    expect(spy.mock.calls[0][1].timeZone).toBe("UTC");
+    spy.mockRestore();
+  });
+});

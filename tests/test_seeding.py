@@ -292,5 +292,104 @@ class TestStatus(unittest.TestCase):
         self.assertEqual(s["seeding_release_count"], 7)
 
 
+class TestRejectedArtistDoesNotBlockQueue(SeedingDBTestCase):
+    """MusicBrainz answers HTTP 400/404 for a mistyped or deleted MBID."""
+
+    def _cycle(self, request):
+        import seeding
+
+        cfg = {"mb_scan_artist_batch": 1, "mb_artist_recheck_days": 7}
+        with patch("seeding.load_config", return_value=cfg), patch("musicbrainz._request", side_effect=request):
+            return seeding.run_seeding_cycle()
+
+    def test_release_scan_moves_past_an_invalid_mbid(self):
+        import musicbrainz as mb
+
+        self.db.upsert_artist("BAD", name="Typo", musicbrainz_id="not-an-mbid")
+        self.db.upsert_artist("GOOD", name="Fine", musicbrainz_id="good-mbid")
+        scanned = []
+
+        def request(path, params):
+            if params.get("artist") == "not-an-mbid":
+                raise mb.MusicBrainzError("HTTP 400 for release-group")
+            scanned.append(params["artist"])
+            return {}
+
+        self._cycle(request)
+        self._cycle(request)
+        self.assertEqual(scanned, ["good-mbid"])
+
+    def test_bulk_search_moves_past_a_rejected_artist(self):
+        import musicbrainz as mb
+        import seeding
+
+        self.db.add_to_watchlist("A1", "Rejected")
+        self.db.add_to_watchlist("A2", "Zed")
+
+        def request(path, params):
+            if params["query"] == "Rejected":
+                raise mb.MusicBrainzError("HTTP 400 for artist")
+            return {"artists": [{"id": "mbid-2", "name": "Zed", "score": 100}]}
+
+        with patch("musicbrainz._request", side_effect=request):
+            seeding._bulk_worker()
+        self.assertEqual(self.db.get_mbid_suggestion("A2")["suggested_mbid"], "mbid-2")
+        self.assertEqual(seeding.bulk_mbid_search_status()["done"], 2)
+
+    def test_rate_limit_leaves_the_artist_due(self):
+        import musicbrainz as mb
+
+        self.db.upsert_artist("A1", name="Fine", musicbrainz_id="good-mbid")
+        with self.assertRaises(mb.MusicBrainzRateLimitError):
+            self._cycle(mb.MusicBrainzRateLimitError("503"))
+        self.assertEqual([a["artist_id"] for a in self.db.get_artists_for_release_scan()], ["A1"])
+
+
+class TestScanControl(unittest.TestCase):
+    """Starting, stopping and overlapping cycles; no DB or network involved."""
+
+    def setUp(self):
+        import seeding
+
+        self.seeding = seeding
+        seeding._timer = None
+        self.addCleanup(setattr, seeding, "_timer", None)
+
+    def test_overlapping_manual_scan_is_queued_not_run_in_parallel(self):
+        cycles = []
+
+        def cycle(force=False):
+            cycles.append(force)
+            if len(cycles) == 1:  # "Scan now" clicked twice while the first cycle runs
+                self.seeding._do_scan(force=True)
+                self.seeding._do_scan(force=True)
+            return {"mbid_suggested": 0, "releases_scanned": 0, "flagged": 0}
+
+        with (
+            patch.object(self.seeding, "run_seeding_cycle", side_effect=cycle),
+            patch.object(self.seeding, "_schedule_next") as schedule,
+            patch.object(self.seeding, "trigger_scan_now") as trigger,
+        ):
+            self.seeding._do_scan()
+            self.assertEqual(cycles, [False])
+            trigger.assert_called_once_with(force=True)
+            schedule.assert_not_called()
+            self.seeding._do_scan(force=True)  # the queued one: nothing left over afterwards
+            trigger.assert_called_once()
+            schedule.assert_called_once()
+
+    def test_enabling_at_runtime_arms_the_timer_and_disabling_cancels_it(self):
+        with (
+            patch.object(self.seeding.threading, "Timer") as timer,
+            patch("seeding.load_config", return_value={"mb_scan_enabled": True}),
+        ):
+            self.seeding.apply_enabled_change()
+        timer.return_value.start.assert_called_once()
+        with patch("seeding.load_config", return_value={"mb_scan_enabled": False}):
+            self.seeding.apply_enabled_change()
+        timer.return_value.cancel.assert_called_once()
+        self.assertIsNone(self.seeding._timer)
+
+
 if __name__ == "__main__":
     unittest.main()

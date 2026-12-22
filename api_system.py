@@ -13,6 +13,7 @@ from flask import Blueprint, jsonify, request
 import client as apple_client
 import db
 import notifications
+import seeding
 from config import CONFIG_LOCK, format_local_time, load_config, save_config
 
 system_bp = Blueprint("system", __name__)
@@ -69,8 +70,11 @@ def api_config_put():
     incoming.pop("notifications", None)
     with CONFIG_LOCK:
         cfg = load_config()
+        mb_scan_was_enabled = cfg.get("mb_scan_enabled")
         cfg.update(incoming)
         save_config(cfg)
+    if cfg.get("mb_scan_enabled") != mb_scan_was_enabled:
+        seeding.apply_enabled_change()
     # Re-arm the discovery timer based on last_run, so saving config does not
     # push the next poll out by a full interval.
     _server().reschedule_after_config_change()
@@ -99,7 +103,8 @@ def api_refresh():
     if srv._is_running:
         return jsonify({"ok": False, "message": "Poll already in progress"}), 409
     apple_client.reset_token_refresh()
-    srv.trigger_poll_now()
+    if srv.trigger_poll_now() is False:
+        return jsonify({"ok": False, "message": "Poll already in progress"}), 409
     return jsonify({"ok": True, "message": "Poll triggered"})
 
 

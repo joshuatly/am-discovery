@@ -444,3 +444,64 @@ describe("list pages remember where you were", () => {
     expect(state().scrollMemory["#/all"]).toBe(920);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Searching re-renders the page: filters, focus and typed text must survive
+// ---------------------------------------------------------------------------
+
+describe("list page search box", () => {
+  const win = () => ctx.appWindow;
+  const doc = () => ctx.appWindow.document;
+  const main = () => doc().getElementById("main-content");
+  const box = () => main().querySelector(".page-controls-search .search-input");
+  const tick = (ms) => new Promise(r => setTimeout(r, ms));
+  const lastListUrl = () => win().fetch.mock.calls.map(c => c[0]).filter(u => u.startsWith("/api/releases?")).pop();
+  const pages = [
+    ["New Releases", () => win().__test_renderNewReleases(main(), 1, "", "jp", true)],
+    ["All Albums", () => win().__test_renderAllReleases(main(), 1, "", "jp", true, "")],
+  ];
+
+  function type(value, { composing = false } = {}) {
+    box().value = value;
+    box().setSelectionRange(value.length, value.length);
+    box().dispatchEvent(new (win().InputEvent)("input", { bubbles: true, isComposing: composing }));
+  }
+
+  beforeEach(() => {
+    win().fetch.mockImplementation((url) => Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve(url === "/api/system/config" ? { check_storefronts: ["jp"] }
+        : url === "/api/watchlist/ids" ? [] : { items: [], total: 0 }),
+    }));
+  });
+
+  test.each(pages)("%s: keeps the filters, the focus and the exact text", async (_name, render) => {
+    await render();
+    box().focus();
+    type("taylor ");
+    await tick(420);
+    const params = new URL(lastListUrl(), "http://localhost").searchParams;
+    expect([params.get("q"), params.get("storefront"), params.get("watched")]).toEqual(["taylor", "jp", "true"]);
+    expect(doc().activeElement).toBe(box());
+    expect(box().value).toBe("taylor ");
+  });
+
+  test("text being composed in an IME is searched only once it is committed", async () => {
+    await pages[0][1]();
+    const original = box();
+    original.focus();
+    type("ちょう", { composing: true });
+    await tick(420);
+    expect(box()).toBe(original);  // not replaced mid-composition
+    original.value = "蝶";
+    original.dispatchEvent(new (win().CompositionEvent)("compositionend", { bubbles: true }));
+    await tick(420);
+    expect(new URL(lastListUrl(), "http://localhost").searchParams.get("q")).toBe("蝶");
+  });
+
+  test("a query is shown as text, not parsed as HTML", async () => {
+    await win().__test_renderNewReleases(main(), 1, "<img src=x>");
+    expect(main().querySelector(".empty-desc img")).toBeNull();
+    expect(main().querySelector(".empty-desc").textContent).toContain("<img src=x>");
+  });
+});

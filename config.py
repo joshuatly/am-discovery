@@ -4,10 +4,14 @@ All code that reads or writes config.json lives here so that both the server
 (scheduler) and the API blueprints can import it without circular dependencies.
 """
 
+import contextlib
 import copy
+import errno
 import json
 import logging
+import math
 import os
+import shutil
 import threading
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -75,9 +79,56 @@ def load_config() -> dict:
         return defaults
 
 
+# os.replace() can't swap a file that is itself a mount point (a single-file Docker
+# bind mount), or one in a directory we may not write to.
+_REPLACE_UNSUPPORTED = {errno.EBUSY, errno.EXDEV, errno.EACCES, errno.EPERM, errno.EROFS}
+
+
 def save_config(cfg: dict) -> None:
-    with CONFIG_LOCK, open(CONFIG_PATH, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2, ensure_ascii=False)
+    """Write config.json atomically, so a crash or a concurrent reader never sees half a file."""
+    text = json.dumps(cfg, indent=2, ensure_ascii=False)
+    with CONFIG_LOCK:
+        # Docker symlinks config.json into /data: replace the target, not the link.
+        path = os.path.realpath(CONFIG_PATH)
+        tmp = f"{path}.tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            if os.path.exists(path):
+                shutil.copymode(path, tmp)
+                if hasattr(os, "chown"):
+                    st = os.stat(path)
+                    with contextlib.suppress(OSError):
+                        os.chown(tmp, st.st_uid, st.st_gid)
+            os.replace(tmp, path)
+        except OSError as e:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+            if e.errno not in _REPLACE_UNSUPPORTED:
+                raise  # e.g. disk full: the existing file is still intact
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+
+
+def interval_sec(key: str, unit_sec: int) -> float:
+    """Return the interval setting ``key`` in seconds, for arming a scheduler timer.
+
+    Never raises, and never returns zero or less. Each scheduler re-arms its own
+    timer after a run, so an exception there would stop it until a restart, and a
+    zero delay would poll upstream in a tight loop. An unreadable config.json (e.g.
+    one being edited by hand) or an unusable value falls back to the default.
+    """
+    default = _DEFAULTS[key]
+    try:
+        value = float(load_config().get(key, default))
+        if not (math.isfinite(value) and value > 0):
+            raise ValueError(f"{value} is not a positive number")
+    except (OSError, ValueError, TypeError) as e:
+        logger.error("Cannot use %s from config.json (%s); using the default of %s", key, e, default)
+        value = default
+    return value * unit_sec
 
 
 def _local_tz() -> ZoneInfo:

@@ -25,8 +25,8 @@ from api_releases import releases_bp
 from api_system import system_bp
 from api_utility import api_bp
 from api_watchlist import watchlist_bp
-from client import AppleMusicClient, album_info_ok
-from config import CONFIG_PATH, format_local_time, load_config, save_config  # noqa: F401
+from client import AppleMusicClient, RateLimitError, album_info_ok
+from config import CONFIG_PATH, format_local_time, interval_sec, load_config, save_config  # noqa: F401
 
 # ---------------------------------------------------------------------------
 # App setup
@@ -90,8 +90,19 @@ def _do_poll():
         room_errors = []
         room_ids: dict[str, str] = {}
         room_last_modified: dict[str, str | None] = {}
+        crashed = 0
         for sf in storefronts:
-            rels, room_id, last_modified = client.discover_new_releases(sf)
+            try:
+                rels, room_id, last_modified = client.discover_new_releases(sf)
+            except RateLimitError:
+                raise
+            except Exception:
+                # e.g. a page Apple changed: report this storefront, keep the others.
+                logger.exception("[Poll] [%s] Discovery failed", sf.upper())
+                crashed += 1
+                if crashed == len(storefronts):
+                    raise  # nothing worked: a failed poll, retried in POLL_FAILURE_RETRY_SEC
+                rels, room_id, last_modified = [], None, None
             if not room_id:
                 room_errors.append(sf)
             else:
@@ -154,7 +165,15 @@ def _do_poll():
         # failed one (e.g. a rejected token) is retried on the next poll.
         def fetch_full(aid):
             r = to_fetch[aid]
-            info = client.get_album_full_info(r["url"])
+            try:
+                info = client.get_album_full_info(r["url"])
+            except RateLimitError:
+                raise
+            except Exception:
+                # One album the parser can't handle must not abort (and, being
+                # refetched every time, keep aborting) the whole poll.
+                logger.exception("[Poll] Could not parse metadata for %s", aid)
+                info = {}
             ok = album_info_ok(info)
             if not ok:
                 logger.warning("[Poll] Metadata lookup failed for %s; will retry next poll", aid)
@@ -167,7 +186,7 @@ def _do_poll():
                 "release_date": info.get("release_date"),
                 "artwork_url": info.get("artwork_url"),
                 "track_count": info.get("track_count"),
-                "music_video_count": info.get("music_video_count", 0),
+                "music_video_count": info.get("music_video_count"),
                 "genre": info.get("genre"),
                 "description": info.get("description"),
                 "artist_id": info.get("artist_id"),
@@ -245,8 +264,8 @@ def _do_poll():
             room_errors=room_errors,
         )
 
-    except Exception as e:
-        logger.error("[Poll] Error: %s", e)
+    except Exception:
+        logger.exception("[Poll] Error")
     finally:
         _is_running = False
         _schedule_next(override_delay=None if success else POLL_FAILURE_RETRY_SEC)
@@ -254,9 +273,7 @@ def _do_poll():
 
 def _schedule_next(override_delay=None):
     global _next_run_at, _poll_timer
-    cfg = load_config()
-    interval_sec = cfg.get("newrelease_poll_interval_days", 1) * 86400
-    delay = override_delay if override_delay is not None else interval_sec
+    delay = override_delay if override_delay is not None else interval_sec("newrelease_poll_interval_days", 86400)
     _next_run_at = time.time() + delay
     with _scheduler_lock:
         if _poll_timer:
@@ -268,9 +285,17 @@ def _schedule_next(override_delay=None):
 
 
 def trigger_poll_now():
-    """Cancel any pending timer and run immediately in a thread."""
-    global _poll_timer, _next_run_at
+    """Cancel any pending timer and run immediately in a thread.
+
+    Returns False, and does nothing, if a poll is already running.
+    """
+    global _poll_timer, _next_run_at, _is_running
     with _scheduler_lock:
+        # Claimed here, not when the thread gets going: requests are served in
+        # parallel, so two quick clicks on Refresh could otherwise start two polls.
+        if _is_running:
+            return False
+        _is_running = True
         if _poll_timer:
             _poll_timer.cancel()
             _poll_timer = None
@@ -279,6 +304,7 @@ def trigger_poll_now():
     _next_run_at = time.time()
     t = threading.Thread(target=_do_poll, daemon=True)
     t.start()
+    return True
 
 
 def reschedule_after_config_change():
@@ -290,14 +316,13 @@ def reschedule_after_config_change():
     """
     if _is_running:
         return
-    cfg = load_config()
-    interval_sec = cfg.get("newrelease_poll_interval_days", 1) * 86400
+    interval = interval_sec("newrelease_poll_interval_days", 86400)
     last_run = db.get_last_run()
     if last_run and last_run.get("ran_at"):
         elapsed = time.time() - last_run["ran_at"]
-        delay = max(0.0, interval_sec - elapsed)
+        delay = max(0.0, interval - elapsed)
     else:
-        delay = interval_sec
+        delay = interval
     _schedule_next(override_delay=delay)
 
 
@@ -309,6 +334,22 @@ _watchlist_lock = threading.Lock()
 _watchlist_timer: threading.Timer | None = None
 _watchlist_running = False
 
+# Artists whose last refresh failed -> when to try them again. They stay due, so
+# without a pause a few permanently failing artists (e.g. not in the storefront's
+# catalog) would fill every batch and starve the rest. In memory only: a restart
+# simply retries them.
+WATCHLIST_FAILURE_RETRY_SEC = 6 * 3600
+_watchlist_retry_at: dict[str, float] = {}
+
+
+def _next_watchlist_batch(batch_size: int, refresh_days: int) -> list[dict]:
+    """Artists due a refresh, leaving out those paused after a recent failure."""
+    now = time.time()
+    for artist_id in [a for a, retry_at in _watchlist_retry_at.items() if retry_at <= now]:
+        del _watchlist_retry_at[artist_id]
+    due = db.get_artists_needing_refresh(batch_size + len(_watchlist_retry_at), refresh_days)
+    return [a for a in due if a["artist_id"] not in _watchlist_retry_at][:batch_size]
+
 
 def _do_watchlist_poll():
     global _watchlist_running
@@ -319,7 +360,7 @@ def _do_watchlist_poll():
         refresh_days = cfg.get("watchlist_refresh_interval_days", 7)
         home_sf = cfg.get("home_storefront", "my")
 
-        artists = db.get_artists_needing_refresh(batch_size, refresh_days)
+        artists = _next_watchlist_batch(batch_size, refresh_days)
         if not artists:
             logger.info("[WatchlistPoll] No artists need refreshing")
             return
@@ -336,6 +377,13 @@ def _do_watchlist_poll():
 
             try:
                 releases, artist_info = client.get_artist_all_releases(artist_url, storefront)
+                if not artist_info.get("name"):
+                    # The client reports every failed lookup as an empty result. Counting
+                    # that as a refresh would hide the artist for a whole refresh interval.
+                    raise RuntimeError(
+                        f"no artist data from the {storefront.upper()} storefront"
+                        " (not in its catalog, or Apple Music could not be reached)"
+                    )
                 db.upsert_artist(
                     artist_id,
                     name=artist_info.get("name"),
@@ -360,7 +408,7 @@ def _do_watchlist_poll():
                         "release_date": info.get("release_date"),
                         "artwork_url": info.get("artwork_url"),
                         "track_count": info.get("track_count"),
-                        "music_video_count": info.get("music_video_count", 0),
+                        "music_video_count": info.get("music_video_count"),
                         "genre": info.get("genre"),
                         "description": info.get("description"),
                         "artist_id": info.get("artist_id") or artist_id,
@@ -386,14 +434,20 @@ def _do_watchlist_poll():
                 logger.info("[WatchlistPoll] Refreshed %s (%d releases)", artist.get("name"), len(releases))
                 refreshed_names.append(artist.get("name") or artist_id)
 
+            except RateLimitError:
+                # Not the artist's fault: leave this one and the rest of the batch due
+                # for the next cycle instead of sending more requests now.
+                logger.warning("[WatchlistPoll] Rate limited at %s; ending this batch early", artist.get("name"))
+                failed_names.append(artist.get("name") or artist_id)
+                break
             except Exception as e:
                 logger.error("[WatchlistPoll] Error refreshing %s: %s", artist.get("name"), e)
                 failed_names.append(artist.get("name") or artist_id)
+                _watchlist_retry_at[artist_id] = time.time() + WATCHLIST_FAILURE_RETRY_SEC
 
         try:
             now = time.time()
-            interval_min = cfg.get("watchlist_poll_interval_minutes", 10)
-            next_run_ts = now + interval_min * 60
+            next_run_ts = now + interval_sec("watchlist_poll_interval_minutes", 60)
             pending_count = db.count_artists_needing_refresh(refresh_days)
             db.log_watchlist_run(
                 batch_size=len(artists),
@@ -415,8 +469,8 @@ def _do_watchlist_poll():
         except Exception as e:
             logger.error("[WatchlistPoll] Error logging/notifying batch: %s", e)
 
-    except Exception as e:
-        logger.error("[WatchlistPoll] Error: %s", e)
+    except Exception:
+        logger.exception("[WatchlistPoll] Error")
     finally:
         _watchlist_running = False
         _schedule_watchlist_next()
@@ -424,9 +478,7 @@ def _do_watchlist_poll():
 
 def _schedule_watchlist_next(override_delay=None):
     global _watchlist_timer
-    cfg = load_config()
-    interval_sec = cfg.get("watchlist_poll_interval_minutes", 10) * 60
-    delay = override_delay if override_delay is not None else interval_sec
+    delay = override_delay if override_delay is not None else interval_sec("watchlist_poll_interval_minutes", 60)
     with _watchlist_lock:
         if _watchlist_timer:
             _watchlist_timer.cancel()
@@ -522,18 +574,17 @@ def init_scheduler():
     apple_client.set_token_failure_handler(_notify_auth_failed)
     AppleMusicClient.refresh_token_on_startup()
 
-    cfg = load_config()
-    interval_sec = cfg.get("newrelease_poll_interval_days", 1) * 86400
+    interval = interval_sec("newrelease_poll_interval_days", 86400)
 
     last_run = db.get_last_run()
     should_poll_now = True
-    delay = interval_sec
+    delay = interval
 
     if last_run and last_run.get("ran_at"):
         elapsed = time.time() - last_run["ran_at"]
-        if elapsed < interval_sec:
+        if elapsed < interval:
             should_poll_now = False
-            delay = interval_sec - elapsed
+            delay = interval - elapsed
 
     if should_poll_now:
         logger.info("Starting initial poll...")
@@ -542,8 +593,7 @@ def init_scheduler():
         logger.info("Last poll was recent, scheduling next poll in %.1f minutes...", delay / 60)
         _schedule_next(override_delay=delay)
 
-    watchlist_interval = cfg.get("watchlist_poll_interval_minutes", 10) * 60
-    logger.info("Starting watchlist polling (every %.1f minutes)...", watchlist_interval / 60)
+    logger.info("Starting watchlist polling...")
     _schedule_watchlist_next()
 
     seeding.init_scheduler()
@@ -558,8 +608,12 @@ def main():
 
     log_level = logging.DEBUG if args.debug else logging.INFO
     logging.basicConfig(level=log_level, format="%(asctime)s %(name)s %(levelname)s %(message)s")
-    logger.info("Initialising database...")
-    init_scheduler()
+    # In debug mode Flask's reloader runs main() twice: in this process, which only
+    # watches for file changes, and in the child that serves requests. Starting the
+    # schedulers in both would send every Apple Music / MusicBrainz request twice.
+    if not args.debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
+        logger.info("Initialising database...")
+        init_scheduler()
 
     port = int(os.environ.get("PORT", 5000))
     logger.info("Serving on http://localhost:%d", port)

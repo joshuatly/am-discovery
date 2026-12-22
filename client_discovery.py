@@ -208,8 +208,11 @@ class DiscoveryMixin:
             )
         return releases
 
-    def get_room_albums(self, storefront, room_id, max_albums=200):
+    def get_room_albums(self, storefront, room_id, max_albums=500):
         """Fetch albums from an editorial room, paginating via /contents?offset=.
+
+        Apple serves at most 500 albums per room (its `next` link ends there), so
+        the default reads the whole room.
 
         Returns a list of release dicts in the same shape as get_room_new_releases.
         """
@@ -230,27 +233,30 @@ class DiscoveryMixin:
         data = self._amp_api_get(f"/v1/editorial/{storefront}/rooms/{room_id}", first_params)
         releases = self._parse_room_albums(data, storefront)
 
-        if len(releases) >= max_albums or len(releases) < 100:
-            return releases[:max_albums]
-
-        next_params = {
-            "l": locale,
-            "platform": "web",
-            "format[resources]": "map",
-            "offset": len(releases) + 1,
-        }
-        data2 = self._amp_api_get(
-            f"/v1/editorial/{storefront}/rooms/{room_id}/contents",
-            next_params,
-        )
-        releases.extend(self._parse_room_albums(data2, storefront))
+        # Page by what Apple served, not by what parsed: an entry skipped for a
+        # missing title/URL must not hide the next page or shift its offset.
+        page_size = 100
+        served = offset = len((data.get("resources") or {}).get("albums") or {})
+        while served == page_size and offset < max_albums:
+            data = self._amp_api_get(
+                f"/v1/editorial/{storefront}/rooms/{room_id}/contents",
+                {
+                    "l": locale,
+                    "platform": "web",
+                    "format[resources]": "map",
+                    "offset": offset,  # zero-based, same as the `next` link Apple returns
+                },
+            )
+            releases.extend(self._parse_room_albums(data, storefront))
+            served = len((data.get("resources") or {}).get("albums") or {})
+            offset += served
         return releases[:max_albums]
 
     def discover_new_releases(self, storefront):
         """Discover new releases for a storefront.
 
         Tries the amp-api editorial groupings + rooms endpoints first (up to
-        200 albums); falls back to the HTML scraper if that path returns
+        500 albums); falls back to the HTML scraper if that path returns
         nothing. Returns a (releases, room_id, room_last_modified) tuple;
         room_id and room_last_modified are None if discovery failed entirely
         (and room_last_modified is always None for the HTML fallback path).

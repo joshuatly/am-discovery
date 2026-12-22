@@ -86,7 +86,9 @@ AM_DB_PATH=/data/am.db uv run python server.py
 uv run gunicorn -c gunicorn.conf.py "wsgi:app"
 ```
 
-`wsgi.py` is the WSGI entry point — it imports the Flask app and starts the background polling scheduler. `gunicorn.conf.py` pins the worker count to 1 (required because the scheduler runs as an in-process background thread).
+This listens on `127.0.0.1:8000`, reachable from the same machine only. Set `PORT` (e.g. `PORT=5000`) to listen on that port on all interfaces, as the Docker image does. The app has no login, so only do that on a network you trust.
+
+`wsgi.py` is the WSGI entry point — it imports the Flask app and starts the background polling scheduler. `gunicorn.conf.py` pins the worker count to 1 (required because the scheduler runs as an in-process background thread) and serves requests on 8 threads, so one slow Apple Music lookup doesn't hold up the rest.
 
 On first start the server will:
 1. Create a fresh SQLite database
@@ -111,7 +113,7 @@ Copy `config.json.example` to `config.json` and edit it:
   "watchlist_refresh_interval_days": 7,
   "notification_scan_interval_minutes": 10,
   "notification_max_release_age_days": 7,
-  "mb_scan_enabled": true,
+  "mb_scan_enabled": false,
   "mb_scan_interval_minutes": 60,
   "mb_scan_artist_batch": 3,
   "mb_artist_recheck_days": 7,
@@ -139,7 +141,7 @@ Every key has a built-in default, so a minimal `config.json` only needs the sett
 | `watchlist_refresh_interval_days` | How many days before a watchlist artist's catalog is considered stale and re-fetched. Default: 7. |
 | `notification_scan_interval_minutes` | How often the notification scanner looks for new watched-artist releases to alert on. Default: 10. |
 | `notification_max_release_age_days` | Ignore releases older than this (by release date) when firing new-release notifications. Default: 7. |
-| `mb_scan_enabled` | Enable the background MusicBrainz seeding scanner. Default: true. |
+| `mb_scan_enabled` | Enable the background MusicBrainz seeding scanner. Default: false. |
 | `mb_scan_interval_minutes` | How often the seeding scanner runs a cycle. Default: 60. |
 | `mb_scan_artist_batch` | Artists processed per seeding-scan phase. Keep small — MusicBrainz allows ~1 req/sec. Default: 3. |
 | `mb_artist_recheck_days` | Minimum days before re-scanning an artist for its MBID / releases. Default: 7. |
@@ -199,6 +201,7 @@ Swagger UI is available at `/apidocs` when the server is running. `/apidocs` is 
 | `GET /api/watchlist` | Get watched artists. Supports `preferred_source`, `collection_status`, `sort`. |
 | `GET /api/watchlist/ids` | Get just the set of watched artist IDs. |
 | `POST /api/watchlist` | Add an artist to the watchlist. |
+| `GET /api/watchlist/<id>` | Get one watched artist's entry (preferred source, status, alt name); 404 if not watched. |
 | `PATCH /api/watchlist/<id>` | Update a watched artist (e.g. `collection_status`, `preferred_source`). |
 | `DELETE /api/watchlist/<id>` | Remove an artist from the watchlist. |
 | `GET /api/watchlist/export` | Export the watchlist as JSON. |
@@ -266,8 +269,9 @@ Supported events:
 | `onArtistNewRelease` | A watched artist releases a new album/EP. |
 | `onArtistNewSingle` | A watched artist releases a new single. |
 | `onWatchlistBatchComplete` | A watchlist refresh batch finishes. |
+| `onAuthFailed` | Apple Music refuses the token and refreshing it didn't help. |
 
-Each event has its own Apprise URL, notification type (info/success/warning/failure), and customizable `{variable}` title/body templates. A "Send test" button verifies delivery. Sends run through a single rate-limited worker thread; an event that fails `max_failures` times in a row is auto-disabled. Watched-artist alerts are driven by a separate scanner thread (`notification_scan_interval_minutes`) that looks back over recently first-seen releases. All notification config lives in `config.json` under the `notifications` key — there is no separate database table.
+Each event has its own Apprise URL, notification type (info/success/warning/failure), and customizable `{variable}` title/body templates. A "Send test" button verifies delivery. Sends run through a single rate-limited worker thread; an event that fails `max_failures` times in a row is auto-disabled. Watched-artist alerts are driven by a separate scanner thread (`notification_scan_interval_minutes`) that looks at releases first seen since its last run, including ones whose details Apple only returned later. All notification config lives in `config.json` under the `notifications` key — there is no separate database table.
 
 ---
 
@@ -369,7 +373,7 @@ vi /data/config.json
 If you update the stack from a commit that bumps the database schema version, run the migration before (or immediately after) the new container starts:
 
 ```bash
-docker exec -it am-discovery uv run python migrate.py
+docker exec -it am-discovery uv run --no-dev python migrate.py
 ```
 
 ### Environment variables
@@ -394,7 +398,7 @@ cd frontend && npm test
 uv run python main.py
 ```
 
-Python tests are split by module — e.g. `tests/test_api.py` (core routes), `tests/test_api_watchlist.py` (watchlist), `tests/test_api_admin.py` (seeding admin), `tests/test_api_notifications.py` and `tests/test_notifications.py` (notifications), `tests/test_api_debug.py` (debug endpoints), `tests/test_server.py` (config helpers + polling scheduler), `tests/test_db.py`, `tests/test_client.py`, `tests/test_musicbrainz.py`, `tests/test_seeding.py`, `tests/test_storefronts.py`, and `tests/test_migrate.py`. Network is always mocked. All new Python code must ship with matching tests.
+Python tests are split by module — e.g. `tests/test_api.py` (core routes), `tests/test_api_watchlist.py` (watchlist), `tests/test_api_admin.py` (seeding admin), `tests/test_api_notifications.py` and `tests/test_notifications.py` (notifications), `tests/test_api_debug.py` (debug endpoints), `tests/test_server.py` (config helpers + polling scheduler), `tests/test_db.py`, `tests/test_client.py`, `tests/test_musicbrainz.py`, `tests/test_seeding.py`, `tests/test_storefronts.py`, `tests/test_migrate.py`, and `tests/test_scripts.py`. Network is always mocked. All new Python code must ship with matching tests.
 
 ### Frontend structure
 

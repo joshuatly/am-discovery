@@ -15,7 +15,9 @@ ln -sf /data/bearer_token.txt /app/bearer_token.txt 2>/dev/null || true
 DB_PATH="${AM_DB_PATH:-/data/am_discovery.db}"
 if [ -f "$DB_PATH" ]; then
     echo "[entrypoint] Running database migrations…"
-    uv run python migrate.py
+    uv run --no-dev python migrate.py
 fi
 
-exec uv run gunicorn -c gunicorn.conf.py "wsgi:app"
+# --no-dev: the image has no dev tools (pytest, ruff). Plain `uv run` would download
+# them on the first start, and the app wouldn't start at all if PyPI was unreachable.
+exec uv run --no-dev gunicorn -c gunicorn.conf.py "wsgi:app"

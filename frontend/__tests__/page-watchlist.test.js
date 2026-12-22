@@ -950,3 +950,45 @@ describe("A-Z index letter highlighting across pages", () => {
     expect(names).toContain("S0");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Server-side filters must not shrink the app-wide set of watched artists
+// ---------------------------------------------------------------------------
+
+describe("renderWatchlist filters and state.watchedIds", () => {
+  const ALL = [
+    { artist_id: "HK1", name: "HK Artist", preferred_source: "hk", collection_status: "new", added_at: 1 },
+    { artist_id: "JP1", name: "JP Artist", preferred_source: "jp", collection_status: "complete", added_at: 1 },
+  ];
+  const watchedIds = () => [...ctx.appWindow.__test_state.watchedIds].sort();
+  let main;
+
+  beforeEach(() => {
+    main = ctx.appWindow.document.getElementById("main-content");
+    ctx.appWindow.__test_state.watchedIds = new Set();
+    ctx.appWindow.fetch.mockImplementation((url) => {
+      let body = {};
+      if (url === "/api/watchlist/ids") body = ALL.map(a => a.artist_id);
+      else if (url.startsWith("/api/watchlist")) {
+        const q = new URL(url, "http://localhost").searchParams;
+        body = ALL.filter(a =>
+          (!q.get("preferred_source") || a.preferred_source === q.get("preferred_source")) &&
+          (!q.get("collection_status") || a.collection_status === q.get("collection_status")));
+      } else if (url === "/api/system/config") body = { check_storefronts: ["hk", "jp"], home_storefront: "hk" };
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+    });
+  });
+
+  test.each([["jp", ""], ["", "complete"]])("filter source=%p status=%p keeps every watched artist", async (ps, cs) => {
+    await ctx.appWindow.renderWatchlist(main, ps, cs);
+    expect(main.querySelectorAll(".watchlist-card")).toHaveLength(1);
+    expect(watchedIds()).toEqual(["HK1", "JP1"]);
+  });
+
+  test("an unfiltered list still refreshes the set", async () => {
+    ctx.appWindow.__test_state.watchedIds = new Set(["GONE"]);
+    ctx.appWindow.__test_state.watchedIdsLoaded = true;
+    await ctx.appWindow.renderWatchlist(main);
+    expect(watchedIds()).toEqual(["HK1", "JP1"]);
+  });
+});

@@ -164,6 +164,11 @@ MIGRATIONS = {
             status          TEXT DEFAULT 'pending'
         );
     """,
+    19: """
+        -- Version 19: when an album's release date arrived after the album was first
+        -- seen, so the notification scanner doesn't miss it. NULL for all other albums.
+        ALTER TABLE albums ADD COLUMN release_date_added_at INTEGER;
+    """,
 }
 
 

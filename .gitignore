@@ -9,6 +9,7 @@ am_discovery.db
 am_discovery.db*
 bearer_token.txt
 config.json
+config.json.tmp
 references/
 aggregated_new_releases.json
 album_example.json

@@ -82,10 +82,11 @@ def api_watchlist_add():
 
     """
     body = request.get_json(force=True)
-    artist_id = body.get("artist_id", "").strip()
-    name = body.get("name", "").strip()
-    url = body.get("url", "").strip()
-    preferred_source = body.get("preferred_source", "").strip().lower() or None
+    # Any of these may be null: the UI sends url=null for an artist with no stored URL.
+    artist_id = (body.get("artist_id") or "").strip()
+    name = (body.get("name") or "").strip()
+    url = (body.get("url") or "").strip()
+    preferred_source = (body.get("preferred_source") or "").strip().lower() or None
     if preferred_source and not _validate_storefront(preferred_source):
         return jsonify({"error": "invalid preferred_source"}), 400
     if not artist_id or not name:
@@ -265,6 +266,14 @@ def api_watchlist_import():
     for item in data:
         if not isinstance(item, dict) or not item.get("artist_id") or not item.get("name"):
             return jsonify({"error": "Each artist must have artist_id and name"}), 400
+        # Same rules as POST/PATCH. An unknown storefront would also end up in request
+        # URLs (so the artist never refreshes) and in the album modal's HTML.
+        if item.get("preferred_source"):
+            item["preferred_source"] = str(item["preferred_source"]).strip().lower()
+            if not _validate_storefront(item["preferred_source"]):
+                return jsonify({"error": f"Invalid preferred_source for {item['name']}"}), 400
+        if item.get("collection_status") and str(item["collection_status"]) not in db.COLLECTION_STATUSES:
+            return jsonify({"error": f"Invalid collection_status for {item['name']}"}), 400
 
     db.import_watchlist(data)
     return jsonify({"ok": True, "imported": len(data)})

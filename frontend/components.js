@@ -193,6 +193,27 @@ function buildPagination(current, total, onPage) {
   return wrap;
 }
 
+// Search box of a list page. `run(query)` re-renders the page, which replaces
+// the box itself, so focus, caret and the exact text are carried over to the new
+// one and typing isn't interrupted. Text still being composed in an IME (Chinese,
+// Japanese, …) isn't searched yet: replacing the box would cancel it.
+function bindListSearch(main, input, run) {
+  const page = _activeRoute;
+  const search = debounce(e => {
+    if (e.isComposing || _activeRoute !== page) return;  // still composing / left the page
+    const typing = document.activeElement === input;
+    const { value, selectionStart, selectionEnd } = input;
+    run(value.trim());
+    const next = typing && main.querySelector(".page-controls-search .search-input");
+    if (!next) return;
+    next.value = value;
+    next.focus();
+    next.setSelectionRange(selectionStart, selectionEnd);
+  }, 350);
+  input.addEventListener("input", search);
+  input.addEventListener("compositionend", search);
+}
+
 // ← / → page through whichever paginated list is on screen, by clicking its
 // Prev / Next button. While a page is loading there is no pagination in the
 // DOM (or the button is disabled), so extra presses are simply ignored.

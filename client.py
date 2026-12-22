@@ -368,7 +368,7 @@ class AppleMusicClient(DiscoveryMixin):
             "release_date": None,
             "artwork_url": None,
             "track_count": None,
-            "music_video_count": 0,
+            "music_video_count": None,
             "genre": None,
             "description": None,
             "artist_id": None,

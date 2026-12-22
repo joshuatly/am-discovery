@@ -140,10 +140,10 @@ Server runs on `http://localhost:5000` by default. Set `PORT` env var to change.
 
 **Start the server (production):**
 ```bash
-uv run gunicorn -c gunicorn.conf.py "wsgi:app"
+uv run gunicorn -c gunicorn.conf.py "wsgi:app"   # 127.0.0.1:8000; with PORT set: 0.0.0.0:$PORT
 ```
 
-`wsgi.py` is the WSGI entry point used by Gunicorn (and the Docker container). It imports the Flask app and calls `init_scheduler()`. `gunicorn.conf.py` must keep `workers = 1` because the scheduler runs as an in-process background thread.
+`wsgi.py` is the WSGI entry point used by Gunicorn (and the Docker container). It imports the Flask app and calls `init_scheduler()`. `gunicorn.conf.py` must keep `workers = 1` because the scheduler runs as an in-process background thread. Requests are served in parallel (`gthread`, 8 threads), so guard shared module state with a lock.
 
 **Run Python tests:**
 ```bash
@@ -171,6 +171,7 @@ Python tests are split by module:
 - `tests/test_seeding.py` — seeding scanner (`seeding.py`); MusicBrainz mocked, real temp DB
 - `tests/test_storefronts.py` — storefront discovery constants / locale mapping
 - `tests/test_migrate.py` — schema migrations (`migrate.py`)
+- `tests/test_scripts.py` — helper scripts in `scripts/`; network is always blocked
 
 **Lint and format (Python):**
 ```bash
@@ -192,7 +193,7 @@ AM_DB_PATH=/path/to/custom.db uv run python server.py
 ## Database
 
 - Engine: SQLite with WAL mode and foreign keys enabled
-- Schema version: tracked via `PRAGMA user_version` (currently v18)
+- Schema version: tracked via `PRAGMA user_version` (currently v19)
 - **All SQL lives in `db.py`** — do not scatter queries elsewhere
 - `storefronts` and `audio_formats` columns are stored as JSON strings in SQLite; always serialize/deserialize them explicitly
 
@@ -234,7 +235,7 @@ The admin page (`/#/admin`, `page-admin.js`) and background scanner (`seeding.py
 
 - **Event types** (`notifications.EVENT_TYPES`): `onDiscoveryComplete`, `onDiscoveryFailed`, `onArtistNewRelease`, `onArtistNewSingle`, `onWatchlistBatchComplete`, `onAuthFailed` (Apple Music token refresh gave up — see `client.py` circuit breaker). Each type has default title/body templates and a documented set of `{variable}` names (`EVENT_VARIABLES`) surfaced to the UI via `GET /api/notifications/event-types`.
 - **Dispatch:** `enqueue()` renders every enabled event of a type and puts it on a bounded queue; a single daemon worker thread (`init()`) sends at `rate_limit_per_sec`. Each event tracks `consecutive_failures` and auto-disables after `max_failures`. Templates use `str.format_map` with a `_SafeDict` so unknown/missing `{vars}` render empty instead of raising.
-- **Scanner:** `init_scanner()` starts a separate timer thread that every `notification_scan_interval_minutes` finds watched-artist albums first-seen in the last window (and released within `notification_max_release_age_days`) and fires `onArtistNewRelease`/`onArtistNewSingle`. Discovery/watchlist-batch events fire directly from `server.py`.
+- **Scanner:** `init_scanner()` starts a separate timer thread that every `notification_scan_interval_minutes` finds watched-artist albums first-seen since the last scan, or whose release date arrived since then because Apple returned no details at first (`albums.release_date_added_at`), (and released within `notification_max_release_age_days`) and fires `onArtistNewRelease`/`onArtistNewSingle`. Discovery/watchlist-batch events fire directly from `server.py`.
 - **Where to add code:** new event route → `api_notifications.py`; new event type, template, variable, or send/scan logic → `notifications.py`. Server wiring (`notifications.init()` / `init_scanner()`, and the discovery/batch `enqueue` calls) lives in `server.py`.
 
 ---
@@ -259,7 +260,7 @@ The admin page (`/#/admin`, `page-admin.js`) and background scanner (`seeding.py
 | `watchlist_refresh_interval_days` | integer | Days before a watchlist artist's catalog is considered stale (default: 7) |
 | `notification_scan_interval_minutes` | integer | How often the notification scanner looks for new watched-artist releases (default: 10) |
 | `notification_max_release_age_days` | integer | Ignore releases older than this (by release date) when firing new-release notifications (default: 7) |
-| `mb_scan_enabled` | boolean | Enable the background MusicBrainz seeding scanner (default: true) |
+| `mb_scan_enabled` | boolean | Enable the background MusicBrainz seeding scanner (default: false) |
 | `mb_scan_interval_minutes` | integer | How often the seeding scanner runs a cycle (default: 60) |
 | `mb_scan_artist_batch` | integer | Artists processed per seeding-scan phase (default: 3) — keep small; MusicBrainz allows ~1 req/sec |
 | `mb_artist_recheck_days` | integer | Minimum days before re-scanning an artist for MBID/releases (default: 7) |
@@ -279,7 +280,7 @@ The config is live-reloaded on every poll, so changes take effect on the next cy
 | GET | `/api/releases` | Paginated list; supports `q`, `page`, `per_page`, `storefront`, `view=new` (discovered only), `watched=true`, `release_type` |
 | GET | `/api/releases/<id>` | Single release detail; includes `preferred_source` (first credited watched artist's, else `null`) |
 | GET | `/api/releases/<id>/check_storefronts` | Availability across configured storefronts |
-| GET | `/api/releases/<id>/lookup` | Fresh metadata fetch (bypasses cache); includes per-track "show info" fields and `preferred_source`; 404 when the storefront has no such album |
+| GET | `/api/releases/<id>/lookup` | Fresh metadata fetch (bypasses cache); includes per-track "show info" fields and `preferred_source`; 404 when the storefront has no such album, 429 when Apple rate-limits |
 | GET | `/api/releases/<id>/musicbrainz` | MusicBrainz lookup for the release (barcode → search); `upc`/`title`/`artist` query params for albums not in the DB |
 | GET | `/api/releases/<id>/you-might-also-like` | Apple Music recommendations for the release |
 | GET | `/api/artists/<id>/releases` | All releases for an artist |

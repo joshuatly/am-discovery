@@ -25,13 +25,15 @@ import time
 
 import db
 import musicbrainz as mb
-from config import load_config
+from config import interval_sec, load_config
 
 logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 _timer: threading.Timer | None = None
 _running = False
+_cycle_lock = threading.Lock()  # held while a cycle runs
+_rescan_queued = False
 # When MusicBrainz rate-limits us mid-cycle, retry sooner than a full interval.
 RATE_LIMIT_RETRY_SEC = 900
 
@@ -182,18 +184,51 @@ def run_seeding_cycle(force: bool = False) -> dict:
     summary = {"mbid_suggested": 0, "releases_scanned": 0, "flagged": 0}
 
     for artist in db.get_artists_for_mbid_scan(artist_batch, recheck_days):
-        suggest_mbid_for_artist(artist)
+        try:
+            suggest_mbid_for_artist(artist)
+        except mb.MusicBrainzRateLimitError:
+            raise
+        except mb.MusicBrainzError as e:
+            _skip_artist(artist, e, db.mark_mbid_checked)
+            continue
         summary["mbid_suggested"] += 1
 
     for artist in db.get_artists_for_release_scan(artist_batch, recheck_days):
-        summary["flagged"] += scan_releases_for_artist(artist)
+        try:
+            summary["flagged"] += scan_releases_for_artist(artist)
+        except mb.MusicBrainzRateLimitError:
+            raise
+        except mb.MusicBrainzError as e:
+            _skip_artist(artist, e, db.mark_release_checked)
+            continue
         summary["releases_scanned"] += 1
 
     return summary
 
 
+def _skip_artist(artist: dict, error: Exception, mark_checked) -> None:
+    """Move past an artist MusicBrainz rejects (e.g. a mistyped or deleted MBID).
+
+    The queue is ordered by last check, so an artist left unchecked would come
+    first in every cycle and block all the others.
+    """
+    logger.warning(
+        "[Seeding] MusicBrainz rejected %s (MBID %s): %s; skipping until the next recheck",
+        artist.get("name") or artist["artist_id"],
+        artist.get("musicbrainz_id") or "none",
+        error,
+    )
+    mark_checked(artist["artist_id"])
+
+
 def _do_scan(force: bool = False):
-    global _running
+    global _running, _rescan_queued
+    if not _cycle_lock.acquire(blocking=False):
+        # Overlapping cycles would pick the same artists and compete for the ~1 req/sec
+        # budget. A manual request isn't lost: it runs once the current cycle ends.
+        logger.info("[Seeding] A scan is already running%s", "; queued another" if force else "")
+        _rescan_queued = _rescan_queued or force
+        return
     _running = True
     override_delay = None
     try:
@@ -211,17 +246,26 @@ def _do_scan(force: bool = False):
         logger.error("[Seeding] Cycle error: %s", e)
     finally:
         _running = False
-        _schedule_next(override_delay=override_delay)
+        _cycle_lock.release()
+        rescan, _rescan_queued = _rescan_queued, False
+        if rescan and override_delay is None:
+            trigger_scan_now(force=True)
+        else:
+            _schedule_next(override_delay=override_delay)
 
 
 def _schedule_next(override_delay=None):
     global _timer
-    cfg = load_config()
-    if not cfg.get("mb_scan_enabled", True):
+    try:
+        enabled = load_config().get("mb_scan_enabled", True)
+    except (OSError, ValueError) as e:
+        # Keep the timer alive; the next cycle does no work until config.json is readable.
+        logger.error("[Seeding] Cannot read config.json (%s); trying again next cycle", e)
+        enabled = True
+    if not enabled:
         logger.info("[Seeding] Scanner disabled; not scheduling")
         return
-    interval_sec = cfg.get("mb_scan_interval_minutes", 60) * 60
-    delay = override_delay if override_delay is not None else interval_sec
+    delay = override_delay if override_delay is not None else interval_sec("mb_scan_interval_minutes", 60)
     with _lock:
         if _timer:
             _timer.cancel()
@@ -275,6 +319,9 @@ def _bulk_worker():
                 with _bulk_lock:
                     _bulk_state["rate_limited"] = True
                 break
+            except mb.MusicBrainzError as e:
+                _skip_artist(artist, e, db.mark_mbid_checked)
+                found = 0
             with _bulk_lock:
                 _bulk_state["done"] += 1
                 if found:
@@ -322,11 +369,25 @@ def init_scheduler():
     if not cfg.get("mb_scan_enabled", True):
         logger.info("[Seeding] Scanner disabled in config")
         return
-    interval_min = cfg.get("mb_scan_interval_minutes", 60)
-    logger.info("[Seeding] Starting MusicBrainz seeding scanner (every %d minutes)", interval_min)
+    interval = interval_sec("mb_scan_interval_minutes", 60)
+    logger.info("[Seeding] Starting MusicBrainz seeding scanner (every %d minutes)", interval / 60)
     # First cycle after a short delay so startup polling isn't competing for the
     # MusicBrainz rate budget the instant the server boots.
-    _schedule_next(override_delay=min(interval_min * 60, 120))
+    _schedule_next(override_delay=min(interval, 120))
+
+
+def apply_enabled_change() -> None:
+    """Start or stop the scanner after ``mb_scan_enabled`` was changed at runtime."""
+    global _timer
+    if load_config().get("mb_scan_enabled", True):
+        if not _running:  # a running cycle re-arms the timer itself
+            init_scheduler()
+        return
+    with _lock:
+        if _timer:
+            _timer.cancel()
+            _timer = None
+    logger.info("[Seeding] Scanner disabled")
 
 
 def is_running() -> bool:
