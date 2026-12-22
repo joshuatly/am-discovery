@@ -182,14 +182,41 @@ def run_seeding_cycle(force: bool = False) -> dict:
     summary = {"mbid_suggested": 0, "releases_scanned": 0, "flagged": 0}
 
     for artist in db.get_artists_for_mbid_scan(artist_batch, recheck_days):
-        suggest_mbid_for_artist(artist)
+        try:
+            suggest_mbid_for_artist(artist)
+        except mb.MusicBrainzRateLimitError:
+            raise
+        except mb.MusicBrainzError as e:
+            _skip_artist(artist, e, db.mark_mbid_checked)
+            continue
         summary["mbid_suggested"] += 1
 
     for artist in db.get_artists_for_release_scan(artist_batch, recheck_days):
-        summary["flagged"] += scan_releases_for_artist(artist)
+        try:
+            summary["flagged"] += scan_releases_for_artist(artist)
+        except mb.MusicBrainzRateLimitError:
+            raise
+        except mb.MusicBrainzError as e:
+            _skip_artist(artist, e, db.mark_release_checked)
+            continue
         summary["releases_scanned"] += 1
 
     return summary
+
+
+def _skip_artist(artist: dict, error: Exception, mark_checked) -> None:
+    """Move past an artist MusicBrainz rejects (e.g. a mistyped or deleted MBID).
+
+    The queue is ordered by last check, so an artist left unchecked would come
+    first in every cycle and block all the others.
+    """
+    logger.warning(
+        "[Seeding] MusicBrainz rejected %s (MBID %s): %s; skipping until the next recheck",
+        artist.get("name") or artist["artist_id"],
+        artist.get("musicbrainz_id") or "none",
+        error,
+    )
+    mark_checked(artist["artist_id"])
 
 
 def _do_scan(force: bool = False):
@@ -279,6 +306,9 @@ def _bulk_worker():
                 with _bulk_lock:
                     _bulk_state["rate_limited"] = True
                 break
+            except mb.MusicBrainzError as e:
+                _skip_artist(artist, e, db.mark_mbid_checked)
+                found = 0
             with _bulk_lock:
                 _bulk_state["done"] += 1
                 if found:
