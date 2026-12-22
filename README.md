@@ -83,10 +83,10 @@ AM_DB_PATH=/data/am.db uv run python server.py
 ### Production (Gunicorn)
 
 ```bash
-PORT=5000 uv run gunicorn -c gunicorn.conf.py "wsgi:app"
+uv run gunicorn -c gunicorn.conf.py "wsgi:app"
 ```
 
-Without `PORT`, Gunicorn listens on `127.0.0.1:8000` only.
+This listens on `127.0.0.1:8000`, reachable from the same machine only. Set `PORT` (e.g. `PORT=5000`) to listen on that port on all interfaces, as the Docker image does. The app has no login, so only do that on a network you trust.
 
 `wsgi.py` is the WSGI entry point — it imports the Flask app and starts the background polling scheduler. `gunicorn.conf.py` pins the worker count to 1 (required because the scheduler runs as an in-process background thread).
 

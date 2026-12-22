@@ -140,7 +140,7 @@ Server runs on `http://localhost:5000` by default. Set `PORT` env var to change.
 
 **Start the server (production):**
 ```bash
-PORT=5000 uv run gunicorn -c gunicorn.conf.py "wsgi:app"   # without PORT: 127.0.0.1:8000
+uv run gunicorn -c gunicorn.conf.py "wsgi:app"   # 127.0.0.1:8000; with PORT set: 0.0.0.0:$PORT
 ```
 
 `wsgi.py` is the WSGI entry point used by Gunicorn (and the Docker container). It imports the Flask app and calls `init_scheduler()`. `gunicorn.conf.py` must keep `workers = 1` because the scheduler runs as an in-process background thread.
