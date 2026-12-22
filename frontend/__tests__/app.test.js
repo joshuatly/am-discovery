@@ -377,3 +377,72 @@ describe("album links", () => {
     expect(open.getAttribute("href")).toBe("#/album/111");
   });
 });
+
+describe("arrow-key pagination", () => {
+  // 3 pages at the default page size
+  const paged = {
+    "/api/releases": () => jsonResponse({ items: [ALBUMS["111"]], total: w.__test_state.perPage * 3 }),
+  };
+  const pageInfo = () => w.document.querySelector("#main-content .page-info")?.textContent;
+  async function press(key, { target = w.document.body, ...opts } = {}) {
+    const e = new w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...opts });
+    target.dispatchEvent(e);
+    await settle();
+    return e;
+  }
+
+  test.each(["#/", "#/all"])("→ and ← change page on %s", async hash => {
+    await boot(hash, paged);
+    expect(pageInfo()).toBe("Page 1 of 3");
+    await press("ArrowRight");
+    expect(pageInfo()).toBe("Page 2 of 3");
+    await press("ArrowLeft");
+    expect(pageInfo()).toBe("Page 1 of 3");
+  });
+
+  test("stops at the first and last page", async () => {
+    await boot("#/all", paged);
+    await press("ArrowLeft");
+    expect(pageInfo()).toBe("Page 1 of 3");
+    for (let i = 0; i < 4; i++) await press("ArrowRight");
+    expect(pageInfo()).toBe("Page 3 of 3");
+  });
+
+  test("presses while a page is loading are ignored", async () => {
+    await boot("#/all", paged);
+    press("ArrowRight");
+    await press("ArrowRight");
+    expect(pageInfo()).toBe("Page 2 of 3");
+  });
+
+  test("ignored while typing in the search box", async () => {
+    await boot("#/all", paged);
+    const e = await press("ArrowRight", { target: w.document.querySelector(".search-input") });
+    expect(e.defaultPrevented).toBe(false);
+    expect(pageInfo()).toBe("Page 1 of 3");
+  });
+
+  test.each(["altKey", "ctrlKey", "metaKey", "shiftKey", "repeat"])("ignored with %s", async mod => {
+    await boot("#/all", paged);
+    const e = await press("ArrowRight", { [mod]: true });
+    expect(e.defaultPrevented).toBe(false);
+    expect(pageInfo()).toBe("Page 1 of 3");
+  });
+
+  test("ignored while the album modal is open", async () => {
+    await boot("#/all", paged);
+    await go("#/album/111");
+    await press("ArrowRight");
+    expect(pageInfo()).toBe("Page 1 of 3");
+    w.document.getElementById("modal-close").click();
+    await settle();
+    await press("ArrowRight");
+    expect(pageInfo()).toBe("Page 2 of 3");
+  });
+
+  test("does nothing on pages without pagination", async () => {
+    await boot("#/settings");
+    const e = await press("ArrowRight");
+    expect(e.defaultPrevented).toBe(false);
+  });
+});

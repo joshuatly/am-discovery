@@ -289,7 +289,7 @@ Examples: New Releases, All Albums.
 2. Filter bar — labeled pill groups (§13)
 3. Result count — "16142 releases", small uppercase, above grid (§14)
 4. Grid — `auto-fill, minmax(180–200px, 1fr)`, 12–20px gap, tiles from §15
-5. Pagination — centered, numbered, ellipsis when long
+5. Pagination — centered, numbered, ellipsis when long; ← / → keys flip pages (ignored while typing or when a modal is open)
 6. Empty / loading — dashed-border empty box; shimmer skeleton grid
 
 ### B · Detail page (Artist)

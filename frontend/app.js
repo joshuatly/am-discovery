@@ -229,6 +229,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (e.key === "Escape" && $("modal-overlay").style.display !== "none") closeAlbumModal();
   });
 
+  // ← / → flip pages on paginated lists
+  document.addEventListener("keydown", handlePaginationKey);
+
   // Metadata source widget. The album modal awaits this so a deep-linked
   // album looks up the configured storefronts rather than the "us" fallback.
   state.configReady = initMetaSourceWidget();
