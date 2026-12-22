@@ -160,12 +160,19 @@ const HarmonyPrefs = {
   },
 };
 
+// Apple gives a release date as YYYY-MM-DD, or just the year for older catalog.
+// These are calendar dates, not instants, so they are always formatted in UTC:
+// using the browser's zone showed the previous day anywhere west of it.
 function formatDate(d) {
   if (!d || d === "Unknown") return "—";
-  if (/^\d{4}-00-00/.test(d)) return d.slice(0, 4);
-  try {
-    return new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { year: "numeric", month: "short", day: "numeric" });
-  } catch { return d; }
+  const m = /^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?/.exec(d);
+  if (!m) return d;
+  const [, year, month = "00", day = "00"] = m;
+  if (month === "00") return year;
+  const date = new Date(Date.UTC(+year, +month - 1, day === "00" ? 1 : +day));
+  const opts = { year: "numeric", month: "short", timeZone: "UTC" };
+  if (day !== "00") opts.day = "numeric";
+  return date.toLocaleDateString("en-GB", opts);
 }
 
 function isFutureDate(d) {
