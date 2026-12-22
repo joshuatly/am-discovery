@@ -166,7 +166,8 @@ function buildPagination(current, total, onPage) {
 
   const scrollTop = () => window.scrollTo(0, 0);
 
-  const prev = el("button", "page-btn", "← Prev");
+  const prev = el("button", "page-btn page-prev", "← Prev");
+  prev.title = "Previous page (← key)";
   prev.disabled = current <= 1;
   prev.addEventListener("click", () => { scrollTop(); onPage(current - 1); });
   wrap.appendChild(prev);
@@ -183,12 +184,30 @@ function buildPagination(current, total, onPage) {
   const info = el("span", "page-info", `Page ${current} of ${total}`);
   wrap.appendChild(info);
 
-  const next = el("button", "page-btn", "Next →");
+  const next = el("button", "page-btn page-next", "Next →");
+  next.title = "Next page (→ key)";
   next.disabled = current >= total;
   next.addEventListener("click", () => { scrollTop(); onPage(current + 1); });
   wrap.appendChild(next);
 
   return wrap;
+}
+
+// ← / → page through whichever paginated list is on screen, by clicking its
+// Prev / Next button. While a page is loading there is no pagination in the
+// DOM (or the button is disabled), so extra presses are simply ignored.
+// Left alone: modified keys (Alt+← is browser Back), held-down repeats, text
+// fields and selects (arrows move the caret / option), and an open modal
+// or artwork lightbox.
+function handlePaginationKey(e) {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  if (e.defaultPrevented || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (e.target.closest?.("input:not([type=checkbox]), textarea, select, [contenteditable]")) return;
+  if ($("modal-overlay").style.display !== "none" || document.querySelector(".image-lightbox")) return;
+  const btn = $("main-content").querySelector(e.key === "ArrowLeft" ? ".page-prev" : ".page-next");
+  if (!btn || btn.disabled) return;
+  e.preventDefault();
+  btn.click();
 }
 
 // ---------------------------------------------------------------------------

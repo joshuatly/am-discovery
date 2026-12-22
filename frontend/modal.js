@@ -635,6 +635,7 @@ function musicBrainzCheckUrl(album) {
 // handling lives in closeAlbumModal (app.js), which ends up calling this.
 function closeModal() {
   _modalSeq++;
+  closeImageLightbox();
   $("modal-overlay").style.display = "none";
 }
 
@@ -646,4 +647,11 @@ function showImageLightbox(url) {
   box.appendChild(img);
   box.addEventListener("click", () => box.remove());
   document.body.appendChild(box);
+}
+
+// Returns true if there was a lightbox to close.
+function closeImageLightbox() {
+  const boxes = document.querySelectorAll(".image-lightbox");
+  boxes.forEach(b => b.remove());
+  return boxes.length > 0;
 }

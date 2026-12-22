@@ -377,3 +377,121 @@ describe("album links", () => {
     expect(open.getAttribute("href")).toBe("#/album/111");
   });
 });
+
+describe("artwork lightbox layering", () => {
+  const lightbox = () => w.document.querySelector(".image-lightbox");
+  const esc = async (opts = {}) => {
+    w.document.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", ...opts }));
+    await settle();
+  };
+
+  test("Escape closes the artwork first, then the album", async () => {
+    await boot("#/all");
+    await go("#/album/111");
+    w.showImageLightbox("http://localhost/art.png");
+    await esc();
+    expect(lightbox()).toBeNull();
+    expect(overlayOpen()).toBe(true);
+    expect(w.location.hash).toBe("#/album/111");
+    await esc({ repeat: true });  // still holding the key
+    expect(overlayOpen()).toBe(true);
+    await esc();
+    expect(overlayOpen()).toBe(false);
+    expect(w.location.hash).toBe("#/all");
+  });
+
+  test("browser Back takes the artwork away with its album", async () => {
+    await boot("#/all");
+    await go("#/album/111");
+    await go("#/album/222");
+    w.showImageLightbox("http://localhost/art.png");
+    w.history.back();
+    await settle();
+    expect(modalTitle()).toBe("First Album");
+    expect(lightbox()).toBeNull();
+    w.showImageLightbox("http://localhost/art.png");
+    w.history.back();
+    await settle();
+    expect(overlayOpen()).toBe(false);
+    expect(lightbox()).toBeNull();
+  });
+});
+
+describe("arrow-key pagination", () => {
+  // 3 pages at the default page size
+  const paged = {
+    "/api/releases": () => jsonResponse({ items: [ALBUMS["111"]], total: w.__test_state.perPage * 3 }),
+  };
+  const pageInfo = () => w.document.querySelector("#main-content .page-info")?.textContent;
+  async function press(key, { target = w.document.body, ...opts } = {}) {
+    const e = new w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...opts });
+    target.dispatchEvent(e);
+    await settle();
+    return e;
+  }
+
+  test.each(["#/", "#/all"])("→ and ← change page on %s", async hash => {
+    await boot(hash, paged);
+    expect(pageInfo()).toBe("Page 1 of 3");
+    await press("ArrowRight");
+    expect(pageInfo()).toBe("Page 2 of 3");
+    await press("ArrowLeft");
+    expect(pageInfo()).toBe("Page 1 of 3");
+  });
+
+  test("stops at the first and last page", async () => {
+    await boot("#/all", paged);
+    await press("ArrowLeft");
+    expect(pageInfo()).toBe("Page 1 of 3");
+    for (let i = 0; i < 4; i++) await press("ArrowRight");
+    expect(pageInfo()).toBe("Page 3 of 3");
+  });
+
+  test("presses while a page is loading are ignored", async () => {
+    await boot("#/all", paged);
+    press("ArrowRight");
+    await press("ArrowRight");
+    expect(pageInfo()).toBe("Page 2 of 3");
+  });
+
+  test("ignored while typing in the search box", async () => {
+    await boot("#/all", paged);
+    const e = await press("ArrowRight", { target: w.document.querySelector(".search-input") });
+    expect(e.defaultPrevented).toBe(false);
+    expect(pageInfo()).toBe("Page 1 of 3");
+  });
+
+  test.each(["altKey", "ctrlKey", "metaKey", "shiftKey", "repeat"])("ignored with %s", async mod => {
+    await boot("#/all", paged);
+    const e = await press("ArrowRight", { [mod]: true });
+    expect(e.defaultPrevented).toBe(false);
+    expect(pageInfo()).toBe("Page 1 of 3");
+  });
+
+  test("ignored while the album modal is open", async () => {
+    await boot("#/all", paged);
+    await go("#/album/111");
+    await press("ArrowRight");
+    expect(pageInfo()).toBe("Page 1 of 3");
+    w.document.getElementById("modal-close").click();
+    await settle();
+    await press("ArrowRight");
+    expect(pageInfo()).toBe("Page 2 of 3");
+  });
+
+  test("ignored while the artwork lightbox is open", async () => {
+    await boot("#/all", paged);
+    w.showImageLightbox("http://localhost/art.png");
+    await press("ArrowRight");
+    expect(pageInfo()).toBe("Page 1 of 3");
+    w.document.querySelector(".image-lightbox").click();
+    await press("ArrowRight");
+    expect(pageInfo()).toBe("Page 2 of 3");
+  });
+
+  test("does nothing on pages without pagination", async () => {
+    await boot("#/settings");
+    const e = await press("ArrowRight");
+    expect(e.defaultPrevented).toBe(false);
+  });
+});
