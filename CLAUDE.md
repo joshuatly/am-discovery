@@ -171,6 +171,7 @@ Python tests are split by module:
 - `tests/test_seeding.py` — seeding scanner (`seeding.py`); MusicBrainz mocked, real temp DB
 - `tests/test_storefronts.py` — storefront discovery constants / locale mapping
 - `tests/test_migrate.py` — schema migrations (`migrate.py`)
+- `tests/test_scripts.py` — helper scripts in `scripts/`; network is always blocked
 
 **Lint and format (Python):**
 ```bash

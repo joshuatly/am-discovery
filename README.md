@@ -398,7 +398,7 @@ cd frontend && npm test
 uv run python main.py
 ```
 
-Python tests are split by module — e.g. `tests/test_api.py` (core routes), `tests/test_api_watchlist.py` (watchlist), `tests/test_api_admin.py` (seeding admin), `tests/test_api_notifications.py` and `tests/test_notifications.py` (notifications), `tests/test_api_debug.py` (debug endpoints), `tests/test_server.py` (config helpers + polling scheduler), `tests/test_db.py`, `tests/test_client.py`, `tests/test_musicbrainz.py`, `tests/test_seeding.py`, `tests/test_storefronts.py`, and `tests/test_migrate.py`. Network is always mocked. All new Python code must ship with matching tests.
+Python tests are split by module — e.g. `tests/test_api.py` (core routes), `tests/test_api_watchlist.py` (watchlist), `tests/test_api_admin.py` (seeding admin), `tests/test_api_notifications.py` and `tests/test_notifications.py` (notifications), `tests/test_api_debug.py` (debug endpoints), `tests/test_server.py` (config helpers + polling scheduler), `tests/test_db.py`, `tests/test_client.py`, `tests/test_musicbrainz.py`, `tests/test_seeding.py`, `tests/test_storefronts.py`, `tests/test_migrate.py`, and `tests/test_scripts.py`. Network is always mocked. All new Python code must ship with matching tests.
 
 ### Frontend structure
 

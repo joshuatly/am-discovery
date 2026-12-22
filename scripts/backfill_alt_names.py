@@ -5,7 +5,7 @@ For each watchlist artist without an alt_name, fetches their name from the MY
 as the alt_name via the deployed API.
 
 Usage:
-    uv run python backfill_alt_names.py [--api-base https://am.tly.jp] [--dry-run]
+    PYTHONPATH=. uv run python scripts/backfill_alt_names.py --api-base http://localhost:5000 [--dry-run]
 """
 
 import argparse
@@ -18,7 +18,7 @@ import urllib.request
 # Parse args
 # ---------------------------------------------------------------------------
 parser = argparse.ArgumentParser()
-parser.add_argument("--api-base", default="https://am.tly.jp", help="Base URL of the deployed API")
+parser.add_argument("--api-base", required=True, help="Base URL of your deployed API, e.g. http://localhost:5000")
 parser.add_argument("--storefront", default="my", help="Storefront to check names against (default: my)")
 parser.add_argument("--dry-run", action="store_true", help="Print what would change without patching")
 args = parser.parse_args()
@@ -63,7 +63,7 @@ if not missing:
 try:
     from client import AppleMusicClient
 except ImportError:
-    print("ERROR: Could not import client.py — run this from the project root with `uv run python backfill_alt_names.py`")
+    print("ERROR: Could not import client.py — run this from the project root as shown at the top of this file")
     sys.exit(1)
 
 client = AppleMusicClient()
