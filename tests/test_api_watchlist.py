@@ -165,6 +165,20 @@ class TestApiWatchlist(ServerTestCase):
 # ---------------------------------------------------------------------------
 
 
+class TestApiWatchlistAddNulls(ServerTestCase):
+    @patch("api_watchlist.db.add_to_watchlist")
+    def test_null_url_and_source_are_treated_as_absent(self, mock_add):
+        # What the Watch button sends for an artist whose albums carry no artist URL.
+        body = {"artist_id": "ART1", "name": "Artist One", "url": None, "preferred_source": None}
+        self.assertEqual(self.client.post("/api/watchlist", json=body).status_code, 200)
+        mock_add.assert_called_once_with("ART1", "Artist One", "", preferred_source=None)
+
+    @patch("api_watchlist.db.add_to_watchlist")
+    def test_null_name_is_a_client_error(self, mock_add):
+        self.assertEqual(self.client.post("/api/watchlist", json={"artist_id": "ART1", "name": None}).status_code, 400)
+        mock_add.assert_not_called()
+
+
 class TestApiWatchlistEntry(ServerTestCase):
     @patch("api_watchlist.db")
     def test_returns_entry(self, mock_db):
@@ -410,6 +424,26 @@ class TestApiWatchlistExport(ServerTestCase):
 
 
 class TestApiWatchlistImport(ServerTestCase):
+    @patch("api_watchlist.db.import_watchlist")
+    def test_import_rejects_values_the_other_routes_reject(self, mock_import):
+        for bad in ({"preferred_source": "<img src=x>"}, {"collection_status": "nope"}):
+            with self.subTest(bad=bad):
+                item = {"artist_id": "ART1", "name": "Artist One", **bad}
+                resp = self.client.post("/api/watchlist/import", json=[item])
+                self.assertEqual(resp.status_code, 400)
+                self.assertIn("Artist One", resp.get_json()["error"])
+        mock_import.assert_not_called()
+
+    @patch("api_watchlist.db.import_watchlist")
+    def test_import_accepts_every_exported_shape(self, mock_import):
+        items = [
+            {"artist_id": "1", "name": "A", "url": None, "preferred_source": None, "collection_status": None},
+            {"artist_id": "2", "name": "B", "preferred_source": "TW", "collection_status": "in_progress"},
+        ]
+        resp = self.client.post("/api/watchlist/import", json=items)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual([a.get("preferred_source") for a in mock_import.call_args.args[0]], [None, "tw"])
+
     @patch("api_watchlist.db")
     def test_import_json_body(self, mock_db):
         mock_db.import_watchlist.return_value = None
