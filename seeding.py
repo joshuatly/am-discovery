@@ -32,6 +32,8 @@ logger = logging.getLogger(__name__)
 _lock = threading.Lock()
 _timer: threading.Timer | None = None
 _running = False
+_cycle_lock = threading.Lock()  # held while a cycle runs
+_rescan_queued = False
 # When MusicBrainz rate-limits us mid-cycle, retry sooner than a full interval.
 RATE_LIMIT_RETRY_SEC = 900
 
@@ -220,7 +222,13 @@ def _skip_artist(artist: dict, error: Exception, mark_checked) -> None:
 
 
 def _do_scan(force: bool = False):
-    global _running
+    global _running, _rescan_queued
+    if not _cycle_lock.acquire(blocking=False):
+        # Overlapping cycles would pick the same artists and compete for the ~1 req/sec
+        # budget. A manual request isn't lost: it runs once the current cycle ends.
+        logger.info("[Seeding] A scan is already running%s", "; queued another" if force else "")
+        _rescan_queued = _rescan_queued or force
+        return
     _running = True
     override_delay = None
     try:
@@ -238,7 +246,12 @@ def _do_scan(force: bool = False):
         logger.error("[Seeding] Cycle error: %s", e)
     finally:
         _running = False
-        _schedule_next(override_delay=override_delay)
+        _cycle_lock.release()
+        rescan, _rescan_queued = _rescan_queued, False
+        if rescan and override_delay is None:
+            trigger_scan_now(force=True)
+        else:
+            _schedule_next(override_delay=override_delay)
 
 
 def _schedule_next(override_delay=None):
@@ -361,6 +374,20 @@ def init_scheduler():
     # First cycle after a short delay so startup polling isn't competing for the
     # MusicBrainz rate budget the instant the server boots.
     _schedule_next(override_delay=min(interval, 120))
+
+
+def apply_enabled_change() -> None:
+    """Start or stop the scanner after ``mb_scan_enabled`` was changed at runtime."""
+    global _timer
+    if load_config().get("mb_scan_enabled", True):
+        if not _running:  # a running cycle re-arms the timer itself
+            init_scheduler()
+        return
+    with _lock:
+        if _timer:
+            _timer.cancel()
+            _timer = None
+    logger.info("[Seeding] Scanner disabled")
 
 
 def is_running() -> bool:

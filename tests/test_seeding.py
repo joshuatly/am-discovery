@@ -345,5 +345,51 @@ class TestRejectedArtistDoesNotBlockQueue(SeedingDBTestCase):
         self.assertEqual([a["artist_id"] for a in self.db.get_artists_for_release_scan()], ["A1"])
 
 
+class TestScanControl(unittest.TestCase):
+    """Starting, stopping and overlapping cycles; no DB or network involved."""
+
+    def setUp(self):
+        import seeding
+
+        self.seeding = seeding
+        seeding._timer = None
+        self.addCleanup(setattr, seeding, "_timer", None)
+
+    def test_overlapping_manual_scan_is_queued_not_run_in_parallel(self):
+        cycles = []
+
+        def cycle(force=False):
+            cycles.append(force)
+            if len(cycles) == 1:  # "Scan now" clicked twice while the first cycle runs
+                self.seeding._do_scan(force=True)
+                self.seeding._do_scan(force=True)
+            return {"mbid_suggested": 0, "releases_scanned": 0, "flagged": 0}
+
+        with (
+            patch.object(self.seeding, "run_seeding_cycle", side_effect=cycle),
+            patch.object(self.seeding, "_schedule_next") as schedule,
+            patch.object(self.seeding, "trigger_scan_now") as trigger,
+        ):
+            self.seeding._do_scan()
+            self.assertEqual(cycles, [False])
+            trigger.assert_called_once_with(force=True)
+            schedule.assert_not_called()
+            self.seeding._do_scan(force=True)  # the queued one: nothing left over afterwards
+            trigger.assert_called_once()
+            schedule.assert_called_once()
+
+    def test_enabling_at_runtime_arms_the_timer_and_disabling_cancels_it(self):
+        with (
+            patch.object(self.seeding.threading, "Timer") as timer,
+            patch("seeding.load_config", return_value={"mb_scan_enabled": True}),
+        ):
+            self.seeding.apply_enabled_change()
+        timer.return_value.start.assert_called_once()
+        with patch("seeding.load_config", return_value={"mb_scan_enabled": False}):
+            self.seeding.apply_enabled_change()
+        timer.return_value.cancel.assert_called_once()
+        self.assertIsNone(self.seeding._timer)
+
+
 if __name__ == "__main__":
     unittest.main()

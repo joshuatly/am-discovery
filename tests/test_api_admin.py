@@ -295,6 +295,17 @@ class TestApiAdminScanStatus(ServerTestCase):
 class TestApiAdminDisabled(ServerTestCase):
     """When mb_scan_enabled is off, the whole admin blueprint is gated."""
 
+    def test_saving_config_starts_the_scanner_only_when_the_flag_changes(self):
+        import config
+        import seeding
+
+        config.save_config({"mb_scan_enabled": False})
+        with patch("server.reschedule_after_config_change"), patch.object(seeding, "init_scheduler") as start:
+            self.client.put("/api/system/config", json={"mb_scan_enabled": False, "home_storefront": "jp"})
+            start.assert_not_called()
+            self.client.put("/api/system/config", json={"mb_scan_enabled": True})
+            start.assert_called_once()
+
     def _disable(self):
         import config
 
