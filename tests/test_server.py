@@ -1025,3 +1025,12 @@ class TestParallelRequests(ServerTestCase):
             statuses = [self.client.post("/api/system/refresh").status_code for _ in range(2)]
         self.assertEqual(statuses, [200, 409])
         self.assertEqual(len(started), 1)
+
+
+class TestEntrypoint(unittest.TestCase):
+    def test_container_never_installs_dev_tools_at_start(self):
+        with open(os.path.join(os.path.dirname(__file__), "..", "entrypoint.sh"), encoding="utf-8") as f:
+            runs = [line.strip() for line in f if "uv run" in line and not line.lstrip().startswith("#")]
+        self.assertEqual(len(runs), 2)  # migrate.py and gunicorn
+        for line in runs:
+            self.assertIn("uv run --no-dev ", line)

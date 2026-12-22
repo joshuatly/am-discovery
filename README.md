@@ -373,7 +373,7 @@ vi /data/config.json
 If you update the stack from a commit that bumps the database schema version, run the migration before (or immediately after) the new container starts:
 
 ```bash
-docker exec -it am-discovery uv run python migrate.py
+docker exec -it am-discovery uv run --no-dev python migrate.py
 ```
 
 ### Environment variables
