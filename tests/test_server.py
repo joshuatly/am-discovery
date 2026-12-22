@@ -8,7 +8,7 @@ import os
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 # ---------------------------------------------------------------------------
 # Base class — sets up Flask test client with mocked config
@@ -648,6 +648,38 @@ class TestDiscoveryPollMetadata(ServerTestCase):
         client, _ = self._poll(self._room("A1"), {"https://u/A1": _OK_INFO})
         client.get_album_full_info.assert_called_once_with("https://u/A1")
         self.assertEqual(self.db.get_album("A1")["release_date"], "2026-10-20")
+
+    def test_failed_refresh_keeps_the_stored_music_video_count(self):
+        """Both routes that refetch known albums, with the real client's "lookup failed" result."""
+        import server
+        from client import AppleMusicClient
+
+        with patch.object(AppleMusicClient, "_get_bearer_token", return_value="t"):
+            failed = AppleMusicClient().get_album_full_info("https://unparseable/")
+        self.assertIsNone(failed["title"])
+        self.db.upsert_album({"store_adam_id": "A1", "title": "T", "storefronts": ["jp"], "music_video_count": 2})
+        self.db.add_to_watchlist("ART1", "Artist")
+
+        inline_threading = MagicMock()  # runs the artist page's background job at once
+        inline_threading.Thread.side_effect = lambda target, **_kw: MagicMock(start=target)
+
+        for route in ("watchlist poll", "artist page"):
+            with (
+                self.subTest(route=route),
+                patch("server.AppleMusicClient") as poll_cls,
+                patch("api_artists.AppleMusicClient", poll_cls),
+                patch("api_artists.threading", inline_threading),
+                patch("server._schedule_watchlist_next"),
+            ):
+                client = poll_cls.return_value
+                client.get_artist_all_releases.return_value = ([{"storeAdamID": "A1", "title": "T"}], {"name": "A"})
+                client.get_album_full_info.return_value = dict(failed)
+                if route == "artist page":
+                    self.client.post("/api/artists/ART1/fetch?storefront=jp")
+                else:
+                    server._do_watchlist_poll()
+                client.get_album_full_info.assert_called_once()
+                self.assertEqual(self.db.get_album("A1")["music_video_count"], 2)
 
     def test_known_album_with_metadata_is_not_refetched(self):
         self._poll(self._room("A1"), {"https://u/A1": _OK_INFO})

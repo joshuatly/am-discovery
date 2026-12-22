@@ -139,7 +139,7 @@ def api_artist_fetch(artist_id):
                     "release_date": info.get("release_date"),
                     "artwork_url": info.get("artwork_url"),
                     "track_count": info.get("track_count"),
-                    "music_video_count": info.get("music_video_count", 0),
+                    "music_video_count": info.get("music_video_count"),
                     "genre": info.get("genre"),
                     "description": info.get("description"),
                     "artist_id": info.get("artist_id") or artist_id,
