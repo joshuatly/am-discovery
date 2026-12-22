@@ -4,11 +4,14 @@ All code that reads or writes config.json lives here so that both the server
 (scheduler) and the API blueprints can import it without circular dependencies.
 """
 
+import contextlib
 import copy
+import errno
 import json
 import logging
 import math
 import os
+import shutil
 import threading
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -76,9 +79,37 @@ def load_config() -> dict:
         return defaults
 
 
+# os.replace() can't swap a file that is itself a mount point (a single-file Docker
+# bind mount), or one in a directory we may not write to.
+_REPLACE_UNSUPPORTED = {errno.EBUSY, errno.EXDEV, errno.EACCES, errno.EPERM, errno.EROFS}
+
+
 def save_config(cfg: dict) -> None:
-    with CONFIG_LOCK, open(CONFIG_PATH, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2, ensure_ascii=False)
+    """Write config.json atomically, so a crash or a concurrent reader never sees half a file."""
+    text = json.dumps(cfg, indent=2, ensure_ascii=False)
+    with CONFIG_LOCK:
+        # Docker symlinks config.json into /data: replace the target, not the link.
+        path = os.path.realpath(CONFIG_PATH)
+        tmp = f"{path}.tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            if os.path.exists(path):
+                shutil.copymode(path, tmp)
+                if hasattr(os, "chown"):
+                    st = os.stat(path)
+                    with contextlib.suppress(OSError):
+                        os.chown(tmp, st.st_uid, st.st_gid)
+            os.replace(tmp, path)
+        except OSError as e:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+            if e.errno not in _REPLACE_UNSUPPORTED:
+                raise  # e.g. disk full: the existing file is still intact
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
 
 
 def interval_sec(key: str, unit_sec: int) -> float:

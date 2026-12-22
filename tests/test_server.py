@@ -895,3 +895,54 @@ class TestSchedulersSurviveBadConfig(ServerTestCase):
         self.assertEqual(
             self._armed_delays(), {"discovery": 43200, "watchlist": 180, "seeding": 5400, "notifications": 300}
         )
+
+
+class TestSaveConfigAtomic(ServerTestCase):
+    def _read(self, path):
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    def test_interrupted_write_leaves_the_existing_file_intact(self):
+        import config
+
+        config.save_config({"home_storefront": "jp"})
+        before = self._read(config.CONFIG_PATH)
+        with self.assertRaises(TypeError):  # fails partway through serialising
+            config.save_config({"home_storefront": "tw", "bad": object()})
+        self.assertEqual(self._read(config.CONFIG_PATH), before)
+
+    def test_full_disk_leaves_the_existing_file_intact(self):
+        import config
+
+        config.save_config({"home_storefront": "jp"})
+        before = self._read(config.CONFIG_PATH)
+        with (
+            patch("config.os.fsync", side_effect=OSError(28, "No space left on device")),
+            self.assertRaises(OSError),
+        ):
+            config.save_config({"home_storefront": "tw"})
+        self.assertEqual(self._read(config.CONFIG_PATH), before)
+        self.assertFalse(os.path.exists(config.CONFIG_PATH + ".tmp"))
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "needs symlinks")
+    def test_symlink_and_mode_are_preserved(self):
+        import config
+
+        target = config.CONFIG_PATH + ".target"
+        with open(target, "w") as f:
+            f.write("{}")
+        os.chmod(target, 0o640)
+        os.symlink(target, config.CONFIG_PATH)
+        self.addCleanup(os.unlink, target)
+        config.save_config({"home_storefront": "jp"})
+        self.assertTrue(os.path.islink(config.CONFIG_PATH))
+        self.assertIn("jp", self._read(target))
+        self.assertEqual(os.stat(target).st_mode & 0o777, 0o640)
+
+    def test_falls_back_to_writing_in_place_when_replace_is_impossible(self):
+        import config
+
+        config.save_config({"home_storefront": "jp"})
+        with patch("config.os.replace", side_effect=OSError(16, "Device or resource busy")):
+            config.save_config({"home_storefront": "tw"})
+        self.assertEqual(config.load_config()["home_storefront"], "tw")
