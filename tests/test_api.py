@@ -432,6 +432,15 @@ class TestApiCheckStorefronts(ServerTestCase):
 
 class TestApiLookup(ServerTestCase):
     @patch("api_releases.AppleMusicClient")
+    def test_apple_rate_limit_is_reported_as_429(self, MockClient):
+        from client import RateLimitError
+
+        MockClient.return_value.get_album_full_info.side_effect = RateLimitError("429")
+        resp = self.client.get("/api/releases/A1/lookup?storefront=us")
+        self.assertEqual(resp.status_code, 429)
+        self.assertEqual(resp.get_json(), {"error": "rate_limited"})
+
+    @patch("api_releases.AppleMusicClient")
     def test_returns_album_info(self, MockClient):
         mock_client = MockClient.return_value
         mock_client.get_album_full_info.return_value = {
@@ -1370,6 +1379,21 @@ class TestApiSearchArtistsLocal(ServerTestCase):
 
 
 class TestApiMusicBrainzLookup(ServerTestCase):
+    def setUp(self):
+        super().setUp()
+        patcher = patch("musicbrainz._throttle")  # no real 1.1 s waits in tests
+        self.throttle = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @patch("api_releases.urllib.request.urlopen")
+    @patch("api_releases.db")
+    def test_every_request_goes_through_the_shared_rate_limiter(self, mock_db, mock_urlopen):
+        mock_db.get_album.return_value = {"store_adam_id": "A1", "upc": "123", "title": "T", "artist": "A"}
+        mock_urlopen.return_value = self._mb_resp({"releases": []})
+        self.client.get("/api/releases/A1/musicbrainz")
+        self.assertEqual(mock_urlopen.call_count, 2)  # barcode, then title + artist
+        self.assertEqual(self.throttle.call_count, 2)
+
     @patch("api_releases.db")
     def test_returns_404_when_album_missing(self, mock_db):
         mock_db.get_album.return_value = None

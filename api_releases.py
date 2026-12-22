@@ -12,6 +12,7 @@ import urllib.request
 from flask import Blueprint, jsonify, request
 
 import db
+import musicbrainz
 from api_utility import _is_watched, _preferred_source, _serialize, _validate_storefront
 from client import AppleMusicClient, RateLimitError
 from config import load_config
@@ -28,6 +29,7 @@ def _mb_query(query: str) -> list:
     """Run a MusicBrainz release search and return the releases list."""
     url = f"https://musicbrainz.org/ws/2/release/?query={urllib.parse.quote(query)}&fmt=json&limit=5"
     req = urllib.request.Request(url, headers=_MB_HEADERS)
+    musicbrainz._throttle()  # share the global ~1 req/sec budget with the seeding scanner
     with urllib.request.urlopen(req, timeout=10) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     return data.get("releases") or []
@@ -317,6 +319,8 @@ def api_lookup(store_adam_id):
         description: Fresh metadata from the specified storefront
       404:
         description: Album not found in this storefront
+      429:
+        description: Rate limited by Apple Music
 
     """
     storefront = _validate_storefront(request.args.get("storefront", "us").strip().lower())
@@ -324,7 +328,10 @@ def api_lookup(store_adam_id):
         return jsonify({"error": "invalid storefront"}), 400
     url = f"https://music.apple.com/{storefront}/album/{store_adam_id}"
     client = AppleMusicClient()
-    info = client.get_album_full_info(url)
+    try:
+        info = client.get_album_full_info(url)
+    except RateLimitError:
+        return jsonify({"error": "rate_limited"}), 429
     if not info.get("title"):
         # The catalog API returns nothing for unknown IDs (or albums not sold in
         # this storefront); the client swallows that as an all-empty result.
