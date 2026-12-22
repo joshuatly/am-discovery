@@ -28,7 +28,7 @@ class ServerTestCase(unittest.TestCase):
 
         import server
 
-        getattr(server, "_watchlist_retry_at", {}).clear()  # module state; don't leak across tests
+        server._watchlist_retry_at.clear()  # module state; don't leak across tests
 
         self.app = server.app
         self.app.config["TESTING"] = True
@@ -662,6 +662,56 @@ class TestDiscoveryPollMetadata(ServerTestCase):
         row = self.db.get_album("OLD1")
         self.assertEqual(row["artist_id"], "ART1")
         self.assertEqual(row["storefronts"], '["jp"]')
+
+    def _poll_storefronts(self, discover, album_info=None):
+        """Poll jp + tw with ``discover(sf)`` / ``album_info(url)`` standing in for Apple Music."""
+        import server
+
+        cfg = {"check_storefronts": ["jp", "tw"], "home_storefront": "jp"}
+        with (
+            patch("server.AppleMusicClient") as mock_cls,
+            patch("server._schedule_next") as schedule,
+            patch("server._fire_discovery_cycle_notifications"),
+            patch.object(server, "load_config", return_value=cfg),
+        ):
+            client = mock_cls.return_value
+            client.discover_new_releases.side_effect = discover
+            client.get_album_full_info.side_effect = album_info or (lambda url: dict(_OK_INFO))
+            client.get_artist_info_only.return_value = None
+            server._do_poll()
+        return schedule.call_args.kwargs["override_delay"], server._last_room_errors
+
+    def test_one_failing_storefront_does_not_abort_the_poll(self):
+        def discover(sf):
+            if sf == "jp":
+                raise ValueError("malformed page")
+            return self._room("A1"), "ROOM", None
+
+        delay, room_errors = self._poll_storefronts(discover)
+        self.assertEqual(self.db.get_album("A1")["info_fetched"], 1)
+        self.assertEqual(room_errors, ["jp"])
+        self.assertIsNone(delay)  # completed: next poll at the normal interval
+
+    def test_one_unparseable_album_does_not_abort_the_poll(self):
+        def album_info(url):
+            if url.endswith("BAD"):
+                raise AttributeError("'NoneType' object has no attribute 'get'")
+            return dict(_OK_INFO)
+
+        delay, _ = self._poll_storefronts(lambda sf: (self._room("BAD", "A1"), "ROOM", None), album_info)
+        self.assertIsNone(delay)
+        self.assertEqual(self.db.get_album("A1")["info_fetched"], 1)
+        self.assertEqual(self.db.get_album("BAD")["info_fetched"], 0)  # stored, retried next poll
+
+    def test_rate_limit_still_aborts_the_poll_and_retries_soon(self):
+        import server
+        from client import RateLimitError
+
+        def discover(sf):
+            raise RateLimitError("429")
+
+        delay, _ = self._poll_storefronts(discover)
+        self.assertEqual(delay, server.POLL_FAILURE_RETRY_SEC)
 
     def test_does_not_backfill_albums_outside_window(self):
         import server

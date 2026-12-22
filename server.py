@@ -90,8 +90,19 @@ def _do_poll():
         room_errors = []
         room_ids: dict[str, str] = {}
         room_last_modified: dict[str, str | None] = {}
+        crashed = 0
         for sf in storefronts:
-            rels, room_id, last_modified = client.discover_new_releases(sf)
+            try:
+                rels, room_id, last_modified = client.discover_new_releases(sf)
+            except RateLimitError:
+                raise
+            except Exception:
+                # e.g. a page Apple changed: report this storefront, keep the others.
+                logger.exception("[Poll] [%s] Discovery failed", sf.upper())
+                crashed += 1
+                if crashed == len(storefronts):
+                    raise  # nothing worked: a failed poll, retried in POLL_FAILURE_RETRY_SEC
+                rels, room_id, last_modified = [], None, None
             if not room_id:
                 room_errors.append(sf)
             else:
@@ -154,7 +165,15 @@ def _do_poll():
         # failed one (e.g. a rejected token) is retried on the next poll.
         def fetch_full(aid):
             r = to_fetch[aid]
-            info = client.get_album_full_info(r["url"])
+            try:
+                info = client.get_album_full_info(r["url"])
+            except RateLimitError:
+                raise
+            except Exception:
+                # One album the parser can't handle must not abort (and, being
+                # refetched every time, keep aborting) the whole poll.
+                logger.exception("[Poll] Could not parse metadata for %s", aid)
+                info = {}
             ok = album_info_ok(info)
             if not ok:
                 logger.warning("[Poll] Metadata lookup failed for %s; will retry next poll", aid)
@@ -245,8 +264,8 @@ def _do_poll():
             room_errors=room_errors,
         )
 
-    except Exception as e:
-        logger.error("[Poll] Error: %s", e)
+    except Exception:
+        logger.exception("[Poll] Error")
     finally:
         _is_running = False
         _schedule_next(override_delay=None if success else POLL_FAILURE_RETRY_SEC)
@@ -445,8 +464,8 @@ def _do_watchlist_poll():
         except Exception as e:
             logger.error("[WatchlistPoll] Error logging/notifying batch: %s", e)
 
-    except Exception as e:
-        logger.error("[WatchlistPoll] Error: %s", e)
+    except Exception:
+        logger.exception("[WatchlistPoll] Error")
     finally:
         _watchlist_running = False
         _schedule_watchlist_next()
