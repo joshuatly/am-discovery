@@ -599,8 +599,12 @@ def main():
 
     log_level = logging.DEBUG if args.debug else logging.INFO
     logging.basicConfig(level=log_level, format="%(asctime)s %(name)s %(levelname)s %(message)s")
-    logger.info("Initialising database...")
-    init_scheduler()
+    # In debug mode Flask's reloader runs main() twice: in this process, which only
+    # watches for file changes, and in the child that serves requests. Starting the
+    # schedulers in both would send every Apple Music / MusicBrainz request twice.
+    if not args.debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
+        logger.info("Initialising database...")
+        init_scheduler()
 
     port = int(os.environ.get("PORT", 5000))
     logger.info("Serving on http://localhost:%d", port)

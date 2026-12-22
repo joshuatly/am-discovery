@@ -946,3 +946,26 @@ class TestSaveConfigAtomic(ServerTestCase):
         with patch("config.os.replace", side_effect=OSError(16, "Device or resource busy")):
             config.save_config({"home_storefront": "tw"})
         self.assertEqual(config.load_config()["home_storefront"], "tw")
+
+
+class TestMainStartsSchedulersOnce(ServerTestCase):
+    def _main(self, argv, env):
+        import server
+
+        with (
+            patch.object(server.sys, "argv", ["server.py", *argv]),
+            patch.dict(os.environ, env),
+            patch.object(server, "init_scheduler") as init,
+            patch.object(server.app, "run"),
+        ):
+            if "WERKZEUG_RUN_MAIN" not in env:
+                os.environ.pop("WERKZEUG_RUN_MAIN", None)
+            server.main()
+        return init.call_count
+
+    def test_normal_run_starts_them(self):
+        self.assertEqual(self._main([], {}), 1)
+
+    def test_debug_starts_them_only_in_the_reloader_child(self):
+        self.assertEqual(self._main(["--debug"], {}), 0)
+        self.assertEqual(self._main(["--debug"], {"WERKZEUG_RUN_MAIN": "true"}), 1)
