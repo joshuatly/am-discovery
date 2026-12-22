@@ -932,6 +932,20 @@ class TestApiArtistFetch(ServerTestCase):
     @patch("api_artists.db")
     @patch("api_artists.AppleMusicClient")
     @patch("api_artists.threading.Thread", side_effect=_sync_thread_patch)
+    def test_fetch_stores_music_video_count(self, _MockThread, MockClient, mock_db):
+        mock_client = MockClient.return_value
+        mock_client.get_artist_all_releases.return_value = (
+            [{"storeAdamID": "A1", "title": "T", "url": "https://u/A1", "storefronts": ["us"]}],
+            {"name": "Artist"},
+        )
+        mock_client.get_album_full_info.return_value = {"title": "T", "track_count": 14, "music_video_count": 2}
+        mock_db.get_album.return_value = None
+        self.client.post("/api/artists/ART1/fetch?storefront=us")
+        self.assertEqual(mock_db.upsert_album.call_args.args[0]["music_video_count"], 2)
+
+    @patch("api_artists.db")
+    @patch("api_artists.AppleMusicClient")
+    @patch("api_artists.threading.Thread", side_effect=_sync_thread_patch)
     def test_fetch_artist_no_releases(self, _MockThread, MockClient, mock_db):
         mock_client = MockClient.return_value
         mock_client.get_artist_all_releases.return_value = ([], {})
