@@ -791,3 +791,33 @@ describe("renderArtist rejected saves", () => {
     expect(select.value).toBe("jp");
   });
 });
+
+describe("renderArtist refresh after Fetch", () => {
+  test("does not render over the page the user has moved to", async () => {
+    const win = ctx.appWindow;
+    const main = win.document.createElement("div");
+    win.document.getElementById("main-content").appendChild(main);
+    win.fetch.mockImplementation(() => Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({ ok: true, artist_id: "ART99", artist_name: "A", watched: false, releases: [] }),
+    }));
+    await win.__test_renderArtist(main, "ART99");
+    const realSetTimeout = win.setTimeout;
+    const delayed = [];
+    win.setTimeout = (fn, ms) => (ms === 5000 ? delayed.push(fn) : realSetTimeout(fn, ms));
+    try {
+      main.querySelector(".btn-fetch-artist").click();
+      await new Promise(r => setTimeout(r, 20));
+    } finally {
+      win.setTimeout = realSetTimeout;
+    }
+    expect(delayed).toHaveLength(1);
+
+    main.innerHTML = "<p>another page</p>";
+    delayed[0]();
+    await new Promise(r => setTimeout(r, 20));
+    expect(main.innerHTML).toBe("<p>another page</p>");
+    main.remove();
+    win.fetch.mockReset();
+  });
+});

@@ -120,7 +120,9 @@ async function renderArtist(main, artistId) {
       const qp = sf ? `?storefront=${sf}` : "";
       await API.post(`/api/artists/${artistId}/fetch${qp}`, {});
       fetchBtn.textContent = "✓ Fetching in background";
-      setTimeout(() => renderArtist(main, artistId), 5000);
+      setTimeout(() => {
+        if (fetchBtn.isConnected) renderArtist(main, artistId);  // unless they've moved on
+      }, 5000);
     } catch {
       fetchBtn.textContent = "Failed";
       fetchBtn.disabled = false;
