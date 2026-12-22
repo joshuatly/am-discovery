@@ -230,14 +230,17 @@ class DiscoveryMixin:
         data = self._amp_api_get(f"/v1/editorial/{storefront}/rooms/{room_id}", first_params)
         releases = self._parse_room_albums(data, storefront)
 
-        if len(releases) >= max_albums or len(releases) < 100:
+        # Page by what Apple served, not by what parsed: an entry skipped for a
+        # missing title/URL must not hide the second page or shift its offset.
+        served = len((data.get("resources") or {}).get("albums") or {})
+        if len(releases) >= max_albums or served < 100:
             return releases[:max_albums]
 
         next_params = {
             "l": locale,
             "platform": "web",
             "format[resources]": "map",
-            "offset": len(releases) + 1,
+            "offset": served,  # zero-based, same as the `next` link Apple returns
         }
         data2 = self._amp_api_get(
             f"/v1/editorial/{storefront}/rooms/{room_id}/contents",

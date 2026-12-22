@@ -1508,8 +1508,19 @@ class TestGetRoomAlbums(unittest.TestCase):
         second_call = mock_get.call_args_list[1]
         self.assertEqual(first_call[0][0], "/v1/editorial/hk/rooms/6762414661")
         self.assertEqual(second_call[0][0], "/v1/editorial/hk/rooms/6762414661/contents")
-        self.assertEqual(second_call[0][1]["offset"], 101)
+        # Zero-based: Apple's own `next` link for this page is `...?offset=100`.
+        # 101 skipped the 101st album of every room.
+        self.assertEqual(second_call[0][1]["offset"], 100)
         self.assertEqual(second_call[0][1]["l"], "zh-Hant-HK")
+
+    def test_unparseable_entry_does_not_hide_second_page(self):
+        first = _make_room_albums_response(100, start=1)
+        next(iter(first["resources"]["albums"].values()))["attributes"].pop("url")
+        responses = [first, _make_room_albums_response(5, start=101)]
+        with patch.object(self.client, "_amp_api_get", side_effect=responses) as mock_get:
+            albums = self.client.get_room_albums("hk", "1")
+        self.assertEqual(len(albums), 104)
+        self.assertEqual(mock_get.call_args_list[1][0][1]["offset"], 100)
 
     def test_caps_at_max_albums(self):
         responses = [
