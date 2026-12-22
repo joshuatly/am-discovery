@@ -734,6 +734,37 @@ class TestInitScanner(NotificationsTestCase):
 
 
 class TestScanWindow(NotificationsTestCase):
+    def test_window_continues_from_the_last_scan_when_the_interval_changes(self):
+        import config
+        import notifications
+
+        for old_minutes, new_minutes in ((10, 60), (60, 10)):
+            with self.subTest(old=old_minutes, new=new_minutes):
+                last_scan = 2_000_000
+                notifications._last_notify_at = last_scan
+                config.save_config({"notification_scan_interval_minutes": new_minutes})
+                with (
+                    patch("notifications.db.get_albums_first_seen_after", return_value=[]) as query,
+                    patch("notifications._schedule_next_scan", lambda: None),
+                    patch("notifications.time.time", return_value=last_scan + old_minutes * 60 + 3),
+                ):
+                    notifications._run_scan()
+                self.assertEqual(query.call_args.kwargs["since_ts"], last_scan)
+
+    def test_artist_name_falls_back_to_the_album_credit(self):
+        import notifications
+
+        album = {"store_adam_id": "1", "title": "T", "artist": "Aimer", "artist_id": "9", "artists_json": None}
+        with (
+            patch("notifications.db.get_albums_first_seen_after", return_value=[album]),
+            patch("notifications.db.get_watched_artist_ids", return_value={"9"}),
+            patch("notifications.db.get_artist_info", return_value={}),
+            patch("notifications._schedule_next_scan", lambda: None),
+            patch("notifications.enqueue_album_notification") as notify,
+        ):
+            notifications._run_scan()
+        notify.assert_called_once_with(album, "Aimer")
+
     def test_query_uses_now_minus_interval_seconds(self):
         import config
         import notifications

@@ -633,8 +633,12 @@ def _run_scan() -> None:
             "%Y-%m-%d"
         )
 
+        # Continue from the last completed scan, not from "one interval ago": those
+        # differ after the interval setting changed, a scan failed or the host slept,
+        # which would alert twice for some albums or never for others.
+        since_ts = _last_notify_at if _last_notify_at is not None else now - interval
         rows = db.get_albums_first_seen_after(
-            since_ts=now - interval,
+            since_ts=since_ts,
             min_release_date=min_release_date,
         )
         fired = 0
@@ -649,15 +653,17 @@ def _run_scan() -> None:
                 hit = ids & watched
                 if not hit:
                     continue
-                matched_id = next(iter(hit))
-                artist_name = (db.get_artist_info(matched_id) or {}).get("name", "")
+                matched_id = str(primary) if str(primary) in hit else min(hit)
+                # A watched artist whose catalog hasn't been fetched yet (e.g. just
+                # imported) has no name stored; the album's own credit still does.
+                artist_name = (db.get_artist_info(matched_id) or {}).get("name") or r.get("artist") or ""
                 enqueue_album_notification(r, artist_name)
                 fired += 1
 
         _last_notify_at = now
         logger.info(
             "[notifications] scan complete (window=%ds rows=%d fired=%d)",
-            interval,
+            now - since_ts,
             len(rows),
             fired,
         )
