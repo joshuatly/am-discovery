@@ -140,7 +140,7 @@ Server runs on `http://localhost:5000` by default. Set `PORT` env var to change.
 
 **Start the server (production):**
 ```bash
-uv run gunicorn -c gunicorn.conf.py "wsgi:app"
+PORT=5000 uv run gunicorn -c gunicorn.conf.py "wsgi:app"   # without PORT: 127.0.0.1:8000
 ```
 
 `wsgi.py` is the WSGI entry point used by Gunicorn (and the Docker container). It imports the Flask app and calls `init_scheduler()`. `gunicorn.conf.py` must keep `workers = 1` because the scheduler runs as an in-process background thread.
@@ -259,7 +259,7 @@ The admin page (`/#/admin`, `page-admin.js`) and background scanner (`seeding.py
 | `watchlist_refresh_interval_days` | integer | Days before a watchlist artist's catalog is considered stale (default: 7) |
 | `notification_scan_interval_minutes` | integer | How often the notification scanner looks for new watched-artist releases (default: 10) |
 | `notification_max_release_age_days` | integer | Ignore releases older than this (by release date) when firing new-release notifications (default: 7) |
-| `mb_scan_enabled` | boolean | Enable the background MusicBrainz seeding scanner (default: true) |
+| `mb_scan_enabled` | boolean | Enable the background MusicBrainz seeding scanner (default: false) |
 | `mb_scan_interval_minutes` | integer | How often the seeding scanner runs a cycle (default: 60) |
 | `mb_scan_artist_batch` | integer | Artists processed per seeding-scan phase (default: 3) — keep small; MusicBrainz allows ~1 req/sec |
 | `mb_artist_recheck_days` | integer | Minimum days before re-scanning an artist for MBID/releases (default: 7) |
@@ -279,7 +279,7 @@ The config is live-reloaded on every poll, so changes take effect on the next cy
 | GET | `/api/releases` | Paginated list; supports `q`, `page`, `per_page`, `storefront`, `view=new` (discovered only), `watched=true`, `release_type` |
 | GET | `/api/releases/<id>` | Single release detail; includes `preferred_source` (first credited watched artist's, else `null`) |
 | GET | `/api/releases/<id>/check_storefronts` | Availability across configured storefronts |
-| GET | `/api/releases/<id>/lookup` | Fresh metadata fetch (bypasses cache); includes per-track "show info" fields and `preferred_source`; 404 when the storefront has no such album |
+| GET | `/api/releases/<id>/lookup` | Fresh metadata fetch (bypasses cache); includes per-track "show info" fields and `preferred_source`; 404 when the storefront has no such album, 429 when Apple rate-limits |
 | GET | `/api/releases/<id>/musicbrainz` | MusicBrainz lookup for the release (barcode → search); `upc`/`title`/`artist` query params for albums not in the DB |
 | GET | `/api/releases/<id>/you-might-also-like` | Apple Music recommendations for the release |
 | GET | `/api/artists/<id>/releases` | All releases for an artist |
