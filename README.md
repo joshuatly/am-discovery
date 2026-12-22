@@ -271,7 +271,7 @@ Supported events:
 | `onWatchlistBatchComplete` | A watchlist refresh batch finishes. |
 | `onAuthFailed` | Apple Music refuses the token and refreshing it didn't help. |
 
-Each event has its own Apprise URL, notification type (info/success/warning/failure), and customizable `{variable}` title/body templates. A "Send test" button verifies delivery. Sends run through a single rate-limited worker thread; an event that fails `max_failures` times in a row is auto-disabled. Watched-artist alerts are driven by a separate scanner thread (`notification_scan_interval_minutes`) that looks back over recently first-seen releases. All notification config lives in `config.json` under the `notifications` key — there is no separate database table.
+Each event has its own Apprise URL, notification type (info/success/warning/failure), and customizable `{variable}` title/body templates. A "Send test" button verifies delivery. Sends run through a single rate-limited worker thread; an event that fails `max_failures` times in a row is auto-disabled. Watched-artist alerts are driven by a separate scanner thread (`notification_scan_interval_minutes`) that looks at releases first seen since its last run, including ones whose details Apple only returned later. All notification config lives in `config.json` under the `notifications` key — there is no separate database table.
 
 ---
 

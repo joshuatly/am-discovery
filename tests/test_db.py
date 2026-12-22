@@ -13,6 +13,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -1999,6 +2000,26 @@ class TestGetAlbumsFirstSeenAfter(DBTestCase):
         rows = self.db.get_albums_first_seen_after(0, "2026-04-23")
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["store_adam_id"], "A")
+
+    def test_late_release_date_counts_from_when_it_arrived(self):
+        """Apple returned no details at first; the album must still be found once it does."""
+        album = _minimal_album(store_adam_id="A", release_date=None, info_fetched=0)
+        self.db.upsert_album(album)
+        self._set_first_seen("A", 1000)
+        with patch("db.time.time", return_value=5000):
+            self.db.upsert_album({**album, "release_date": "2026-04-30"})
+        with patch("db.time.time", return_value=9000):  # a later refresh isn't news
+            self.db.upsert_album({**album, "release_date": "2026-05-01"})
+        self.assertEqual(len(self.db.get_albums_first_seen_after(4999, "2026-04-23")), 1)
+        self.assertEqual(self.db.get_albums_first_seen_after(5000, "2026-04-23"), [])
+
+    def test_album_with_a_date_from_the_start_is_found_only_once(self):
+        with patch("db.time.time", return_value=1000):
+            self.db.upsert_album(_minimal_album(store_adam_id="A", release_date="2026-04-30"))
+        with patch("db.time.time", return_value=5000):
+            self.db.upsert_album(_minimal_album(store_adam_id="A", release_date="2026-04-30"))
+        self.assertEqual(len(self.db.get_albums_first_seen_after(999, "2026-04-23")), 1)
+        self.assertEqual(self.db.get_albums_first_seen_after(1000, "2026-04-23"), [])
 
     def test_orders_by_first_seen_ascending(self):
         self.db.upsert_album(_minimal_album(store_adam_id="A", release_date="2026-04-30"))

@@ -27,7 +27,7 @@ def get_conn():
         conn.close()
 
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 # Valid collection_status values and allowed transitions
 COLLECTION_STATUSES = {"new", "complete", "new_release", "in_progress"}
@@ -77,7 +77,8 @@ def init_db():
                     mb_seed_status TEXT,
                     mb_release_mbid TEXT,
                     mb_checked_at  INTEGER,
-                    hidden_from_seeding INTEGER DEFAULT 0
+                    hidden_from_seeding INTEGER DEFAULT 0,
+                    release_date_added_at INTEGER
                 );
 
                 CREATE TABLE IF NOT EXISTS watched_artists (
@@ -203,6 +204,9 @@ def upsert_album(data: dict):
                 url=coalesce(?, url),
                 storefronts=?,
                 release_date=coalesce(?, release_date),
+                release_date_added_at=CASE
+                    WHEN release_date IS NULL AND ? IS NOT NULL AND first_seen < ? THEN ?
+                    ELSE release_date_added_at END,
                 artwork_url=coalesce(?, artwork_url),
                 track_count=coalesce(?, track_count),
                 music_video_count=coalesce(?, music_video_count),
@@ -224,6 +228,9 @@ def upsert_album(data: dict):
                 data.get("url"),
                 json.dumps(merged),
                 data.get("release_date"),
+                data.get("release_date"),
+                now,
+                now,
                 data.get("artwork_url"),
                 data.get("track_count"),
                 data.get("music_video_count"),
@@ -940,15 +947,18 @@ def get_albums_first_seen_after(since_ts: int, min_release_date: str) -> list[di
     whose ``release_date`` is on or after ``min_release_date``. NULL ``release_date``
     is excluded (no date → can't gate by age). Future release dates are allowed.
 
+    An album whose details Apple only returned later counts from the moment its
+    release date arrived (``release_date_added_at``), so it isn't missed for good.
+
     Used by the notification scanner to find newly-inserted albums worth notifying on.
     """
     with get_conn() as conn:
         rows = conn.execute(
             """SELECT * FROM albums
-               WHERE first_seen > ?
+               WHERE coalesce(release_date_added_at, first_seen) > ?
                  AND release_date IS NOT NULL
                  AND release_date >= ?
-               ORDER BY first_seen ASC""",
+               ORDER BY coalesce(release_date_added_at, first_seen) ASC""",
             (since_ts, min_release_date),
         ).fetchall()
         return [dict(r) for r in rows]

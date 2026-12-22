@@ -193,7 +193,7 @@ AM_DB_PATH=/path/to/custom.db uv run python server.py
 ## Database
 
 - Engine: SQLite with WAL mode and foreign keys enabled
-- Schema version: tracked via `PRAGMA user_version` (currently v18)
+- Schema version: tracked via `PRAGMA user_version` (currently v19)
 - **All SQL lives in `db.py`** — do not scatter queries elsewhere
 - `storefronts` and `audio_formats` columns are stored as JSON strings in SQLite; always serialize/deserialize them explicitly
 
@@ -235,7 +235,7 @@ The admin page (`/#/admin`, `page-admin.js`) and background scanner (`seeding.py
 
 - **Event types** (`notifications.EVENT_TYPES`): `onDiscoveryComplete`, `onDiscoveryFailed`, `onArtistNewRelease`, `onArtistNewSingle`, `onWatchlistBatchComplete`, `onAuthFailed` (Apple Music token refresh gave up — see `client.py` circuit breaker). Each type has default title/body templates and a documented set of `{variable}` names (`EVENT_VARIABLES`) surfaced to the UI via `GET /api/notifications/event-types`.
 - **Dispatch:** `enqueue()` renders every enabled event of a type and puts it on a bounded queue; a single daemon worker thread (`init()`) sends at `rate_limit_per_sec`. Each event tracks `consecutive_failures` and auto-disables after `max_failures`. Templates use `str.format_map` with a `_SafeDict` so unknown/missing `{vars}` render empty instead of raising.
-- **Scanner:** `init_scanner()` starts a separate timer thread that every `notification_scan_interval_minutes` finds watched-artist albums first-seen in the last window (and released within `notification_max_release_age_days`) and fires `onArtistNewRelease`/`onArtistNewSingle`. Discovery/watchlist-batch events fire directly from `server.py`.
+- **Scanner:** `init_scanner()` starts a separate timer thread that every `notification_scan_interval_minutes` finds watched-artist albums first-seen since the last scan, or whose release date arrived since then because Apple returned no details at first (`albums.release_date_added_at`), (and released within `notification_max_release_age_days`) and fires `onArtistNewRelease`/`onArtistNewSingle`. Discovery/watchlist-batch events fire directly from `server.py`.
 - **Where to add code:** new event route → `api_notifications.py`; new event type, template, variable, or send/scan logic → `notifications.py`. Server wiring (`notifications.init()` / `init_scanner()`, and the discovery/batch `enqueue` calls) lives in `server.py`.
 
 ---

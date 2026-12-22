@@ -348,5 +348,33 @@ class TestMigrationsDictStructure(unittest.TestCase):
             self.assertTrue(sql.strip(), f"v{v} is an empty string")
 
 
+class TestMigrationTo19(unittest.TestCase):
+    """The real migration, from a real v18 database."""
+
+    def test_adds_the_column_and_does_not_renotify_existing_albums(self):
+        import db
+        from migrate import run_migrations
+
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        path = os.path.join(tmp, "v18.db")
+        with patch("db.DB_PATH", path), patch("migrate.DB_PATH", path):
+            db.init_db()
+            fresh = _get_columns(path, "albums")
+            conn = sqlite3.connect(path)
+            conn.executescript("""
+                ALTER TABLE albums DROP COLUMN release_date_added_at;
+                INSERT INTO albums (store_adam_id, title, first_seen, release_date)
+                    VALUES ('A', 'T', 1000, '2026-12-20');
+                PRAGMA user_version = 18;
+            """)
+            conn.close()
+            run_migrations()
+            db.init_db()  # accepts the migrated database
+            self.assertEqual(sorted(_get_columns(path, "albums")), sorted(fresh))
+            self.assertEqual(db.get_album("A")["title"], "T")
+            self.assertEqual(db.get_albums_first_seen_after(1000, "2026-12-01"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

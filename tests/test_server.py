@@ -681,6 +681,38 @@ class TestDiscoveryPollMetadata(ServerTestCase):
                 client.get_album_full_info.assert_called_once()
                 self.assertEqual(self.db.get_album("A1")["music_video_count"], 2)
 
+    def test_album_whose_details_arrive_late_still_sends_an_alert(self):
+        import notifications
+
+        today = time.strftime("%Y-%m-%d", time.gmtime())
+        self.db.add_to_watchlist("ART1", "Artist")
+        clock = [1_000 + int(time.time())]
+
+        def scan():
+            with (
+                patch("notifications.time.time", side_effect=lambda: clock[0]),
+                patch("notifications._schedule_next_scan"),
+                patch("notifications.enqueue_album_notification") as notify,
+            ):
+                notifications._run_scan()
+            return [c.args[0]["store_adam_id"] for c in notify.call_args_list]
+
+        def poll(info):
+            with patch("db.time.time", side_effect=lambda: clock[0]):
+                self._poll(self._room("A1"), info)
+
+        self.addCleanup(setattr, notifications, "_last_notify_at", None)
+        notifications._last_notify_at = clock[0] - 60
+        poll({})  # Apple returns no details
+        clock[0] += 600
+        self.assertEqual(scan(), [])
+        clock[0] += 86_400
+        poll({"https://u/A1": {**_OK_INFO, "release_date": today}})
+        clock[0] += 600
+        self.assertEqual(scan(), ["A1"])
+        clock[0] += 600
+        self.assertEqual(scan(), [])  # once only
+
     def test_known_album_with_metadata_is_not_refetched(self):
         self._poll(self._room("A1"), {"https://u/A1": _OK_INFO})
         client, _ = self._poll(self._room("A1"), {})
