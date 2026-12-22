@@ -368,3 +368,9 @@ When in doubt, keep changes small and don't over-engineer — the codebase is mo
 Frontend visual rules live in `DESIGN.md` (repo root) and are auto-loaded via `frontend/CLAUDE.md` whenever you edit a file under `frontend/`.
 
 **Rule of thumb:** design rules apply to everything under `frontend/`. Backend code has no visual concerns — don't import `DESIGN.md` for backend work.
+
+---
+
+## NEVER REWRITE PUSHED GIT HISTORY
+
+**NEVER REWRITE A COMMIT THAT IS ALREADY ON A REMOTE.** No exceptions, on any branch. Local-only commits may be amended, rebased, squashed or reset. Before rewriting, run `git fetch --all`, then `git branch -r --contains <commit>` on the oldest commit you would rewrite: any output means it is on a remote. Never `git push --force` / `--force-with-lease`. Fix a pushed mistake with a new commit or `git revert`.
