@@ -1501,7 +1501,7 @@ class TestGetRoomAlbums(unittest.TestCase):
             _make_room_albums_response(100, start=101),
         ]
         with patch.object(self.client, "_amp_api_get", side_effect=responses) as mock_get:
-            albums = self.client.get_room_albums("hk", "6762414661")
+            albums = self.client.get_room_albums("hk", "6762414661", max_albums=200)
         self.assertEqual(len(albums), 200)
         self.assertEqual(mock_get.call_count, 2)
         first_call = mock_get.call_args_list[0]
@@ -1512,6 +1512,22 @@ class TestGetRoomAlbums(unittest.TestCase):
         # 101 skipped the 101st album of every room.
         self.assertEqual(second_call[0][1]["offset"], 100)
         self.assertEqual(second_call[0][1]["l"], "zh-Hant-HK")
+
+    def test_reads_the_whole_room_up_to_500(self):
+        pages = [_make_room_albums_response(100, start=1 + 100 * i) for i in range(6)]
+        with patch.object(self.client, "_amp_api_get", side_effect=pages) as mock_get:
+            albums = self.client.get_room_albums("my", "1")
+        self.assertEqual(len({a["storeAdamID"] for a in albums}), 500)
+        self.assertEqual([c[0][1].get("offset") for c in mock_get.call_args_list], [None, 100, 200, 300, 400])
+
+    def test_stops_at_a_short_or_failed_page(self):
+        for last in (_make_room_albums_response(26, start=201), {}):
+            with self.subTest(last=len(last)):
+                pages = [_make_room_albums_response(100, start=1), _make_room_albums_response(100, start=101), last]
+                with patch.object(self.client, "_amp_api_get", side_effect=pages) as mock_get:
+                    albums = self.client.get_room_albums("jp", "1")
+                self.assertEqual(len(albums), 226 if last else 200)
+                self.assertEqual(mock_get.call_count, 3)
 
     def test_unparseable_entry_does_not_hide_second_page(self):
         first = _make_room_albums_response(100, start=1)
