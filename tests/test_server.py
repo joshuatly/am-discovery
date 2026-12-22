@@ -28,6 +28,8 @@ class ServerTestCase(unittest.TestCase):
 
         import server
 
+        getattr(server, "_watchlist_retry_at", {}).clear()  # module state; don't leak across tests
+
         self.app = server.app
         self.app.config["TESTING"] = True
         self.client = self.app.test_client()
@@ -704,3 +706,81 @@ class TestWatchlistPollMetadata(ServerTestCase):
 
         server._do_watchlist_poll()
         self.assertEqual(mock_db.upsert_album.call_args.args[0]["info_fetched"], 1)
+
+
+class TestWatchlistPollFailures(ServerTestCase):
+    """_do_watchlist_poll against a real temp DB when Apple Music lookups fail."""
+
+    def setUp(self):
+        super().setUp()
+        import db
+
+        self.db = db
+        self._db_dir = tempfile.mkdtemp()
+        self._orig_db_path = db.DB_PATH
+        db.DB_PATH = os.path.join(self._db_dir, "test.db")
+        db.init_db()
+
+    def tearDown(self):
+        import shutil
+
+        self.db.DB_PATH = self._orig_db_path
+        shutil.rmtree(self._db_dir, ignore_errors=True)
+        super().tearDown()
+
+    def _poll(self, results, batch_size=5):
+        """Run one poll; ``results`` maps artist ID -> return value or exception. Returns IDs looked up."""
+        import server
+
+        looked_up = []
+
+        def lookup(url, _storefront):
+            artist_id = url.rsplit("/", 1)[-1]
+            looked_up.append(artist_id)
+            result = results[artist_id]
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        with (
+            patch("server.AppleMusicClient") as mock_cls,
+            patch("server._schedule_watchlist_next"),
+            patch.object(server, "load_config", return_value={"watchlist_poll_batch_size": batch_size}),
+        ):
+            mock_cls.return_value.get_artist_all_releases.side_effect = lookup
+            server._do_watchlist_poll()
+        return looked_up
+
+    def test_empty_lookup_is_a_failure_not_a_refresh(self):
+        self.db.add_to_watchlist("A1", "Alice")
+        self._poll({"A1": ([], {})})
+        self.assertIsNone(self.db.get_watchlist_entry("A1")["last_refreshed"])
+        run = self.db.get_watchlist_runs()[0]
+        self.assertEqual((run["refreshed_artists"], run["failed_artists"]), ([], ["Alice"]))
+
+    def test_failing_artists_do_not_starve_the_queue(self):
+        for i in range(3):
+            self.db.add_to_watchlist(f"A{i}", f"Artist {i}")
+        ok = ([], {"name": "ok"})
+        results = {"A0": ([], {}), "A1": ([], {}), "A2": ok}
+        self.assertEqual(self._poll(results, batch_size=2), ["A0", "A1"])
+        self.assertEqual(self._poll(results, batch_size=2), ["A2"])
+
+    def test_failed_artist_is_retried_after_the_pause(self):
+        import server
+
+        self.db.add_to_watchlist("A1", "Alice")
+        self._poll({"A1": ([], {})})
+        self.assertEqual(self._poll({"A1": ([], {})}), [])
+        server._watchlist_retry_at["A1"] = time.time() - 1
+        self.assertEqual(self._poll({"A1": ([], {"name": "Alice"})}), ["A1"])
+        self.assertIsNotNone(self.db.get_watchlist_entry("A1")["last_refreshed"])
+
+    def test_rate_limit_ends_the_batch_and_leaves_artists_due(self):
+        from client import RateLimitError
+
+        for i in range(3):
+            self.db.add_to_watchlist(f"A{i}", f"Artist {i}")
+        ok = ([], {"name": "ok"})
+        self.assertEqual(self._poll({"A0": RateLimitError("429"), "A1": ok, "A2": ok}), ["A0"])
+        self.assertEqual(self._poll({"A0": ok, "A1": ok, "A2": ok}), ["A0", "A1", "A2"])

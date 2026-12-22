@@ -25,7 +25,7 @@ from api_releases import releases_bp
 from api_system import system_bp
 from api_utility import api_bp
 from api_watchlist import watchlist_bp
-from client import AppleMusicClient, album_info_ok
+from client import AppleMusicClient, RateLimitError, album_info_ok
 from config import CONFIG_PATH, format_local_time, load_config, save_config  # noqa: F401
 
 # ---------------------------------------------------------------------------
@@ -309,6 +309,22 @@ _watchlist_lock = threading.Lock()
 _watchlist_timer: threading.Timer | None = None
 _watchlist_running = False
 
+# Artists whose last refresh failed -> when to try them again. They stay due, so
+# without a pause a few permanently failing artists (e.g. not in the storefront's
+# catalog) would fill every batch and starve the rest. In memory only: a restart
+# simply retries them.
+WATCHLIST_FAILURE_RETRY_SEC = 6 * 3600
+_watchlist_retry_at: dict[str, float] = {}
+
+
+def _next_watchlist_batch(batch_size: int, refresh_days: int) -> list[dict]:
+    """Artists due a refresh, leaving out those paused after a recent failure."""
+    now = time.time()
+    for artist_id in [a for a, retry_at in _watchlist_retry_at.items() if retry_at <= now]:
+        del _watchlist_retry_at[artist_id]
+    due = db.get_artists_needing_refresh(batch_size + len(_watchlist_retry_at), refresh_days)
+    return [a for a in due if a["artist_id"] not in _watchlist_retry_at][:batch_size]
+
 
 def _do_watchlist_poll():
     global _watchlist_running
@@ -319,7 +335,7 @@ def _do_watchlist_poll():
         refresh_days = cfg.get("watchlist_refresh_interval_days", 7)
         home_sf = cfg.get("home_storefront", "my")
 
-        artists = db.get_artists_needing_refresh(batch_size, refresh_days)
+        artists = _next_watchlist_batch(batch_size, refresh_days)
         if not artists:
             logger.info("[WatchlistPoll] No artists need refreshing")
             return
@@ -336,6 +352,13 @@ def _do_watchlist_poll():
 
             try:
                 releases, artist_info = client.get_artist_all_releases(artist_url, storefront)
+                if not artist_info.get("name"):
+                    # The client reports every failed lookup as an empty result. Counting
+                    # that as a refresh would hide the artist for a whole refresh interval.
+                    raise RuntimeError(
+                        f"no artist data from the {storefront.upper()} storefront"
+                        " (not in its catalog, or Apple Music could not be reached)"
+                    )
                 db.upsert_artist(
                     artist_id,
                     name=artist_info.get("name"),
@@ -386,9 +409,16 @@ def _do_watchlist_poll():
                 logger.info("[WatchlistPoll] Refreshed %s (%d releases)", artist.get("name"), len(releases))
                 refreshed_names.append(artist.get("name") or artist_id)
 
+            except RateLimitError:
+                # Not the artist's fault: leave this one and the rest of the batch due
+                # for the next cycle instead of sending more requests now.
+                logger.warning("[WatchlistPoll] Rate limited at %s; ending this batch early", artist.get("name"))
+                failed_names.append(artist.get("name") or artist_id)
+                break
             except Exception as e:
                 logger.error("[WatchlistPoll] Error refreshing %s: %s", artist.get("name"), e)
                 failed_names.append(artist.get("name") or artist_id)
+                _watchlist_retry_at[artist_id] = time.time() + WATCHLIST_FAILURE_RETRY_SEC
 
         try:
             now = time.time()
