@@ -388,9 +388,7 @@ async function renderArtist(main, artistId) {
 
   // Stats
   const subtitle = el("p", "page-subtitle");
-  const trackFetched = data.releases.filter(r => r.tracks_fetched).length;
-  subtitle.textContent = `${data.releases.length} release${data.releases.length !== 1 ? "s" : ""} in database` +
-    (trackFetched ? ` · ${trackFetched} with tracklist` : "");
+  subtitle.textContent = `${data.releases.length} release${data.releases.length !== 1 ? "s" : ""} in database`;
   subtitle.style.marginBottom = "20px";
   wrap.appendChild(subtitle);
 

@@ -152,7 +152,6 @@ async function renderNewReleases(main, page = 1, query = "", storefront = "", wa
     return;
   }
 
-  state.currentTotal = data.total;
   gridWrap.innerHTML = "";
 
   if (!data.items.length) {

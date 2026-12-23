@@ -11,7 +11,6 @@ const state = {
   watchedIds: new Set(),
   watchedIdsLoaded: false,
   currentPage: 1,
-  currentTotal: 0,
   currentQuery: "",
   currentStorefront: "",
   perPage: 48,
