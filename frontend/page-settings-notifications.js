@@ -126,86 +126,47 @@ function openNotificationEventModal(existing, eventTypesMeta, onSaved) {
   heading.style.cssText = "font-weight:700;font-size:16px;";
   wrap.appendChild(heading);
 
-  // Event type select
-  const typeGroup = el("div");
-  typeGroup.style.cssText = "display:flex;flex-direction:column;gap:6px;";
-  const typeLbl = el("label", "", "Event type");
-  typeLbl.style.cssText = "font-weight:600;font-size:12px;";
-  const typeSel = el("select", "search-input");
-  for (const meta of eventTypesMeta) {
-    const opt = el("option");
-    opt.value = meta.event_type;
-    opt.textContent = NOTIF_EVENT_LABELS[meta.event_type] || meta.event_type;
-    typeSel.appendChild(opt);
-  }
-  typeSel.value = existing?.event_type || eventTypesMeta[0]?.event_type;
-  typeGroup.appendChild(typeLbl);
-  typeGroup.appendChild(typeSel);
-  wrap.appendChild(typeGroup);
+  const addField = (label, control) => {
+    const group = el("div");
+    group.style.cssText = "display:flex;flex-direction:column;gap:6px;";
+    const labelEl = el("label", "", label);
+    labelEl.style.cssText = "font-weight:600;font-size:12px;";
+    group.appendChild(labelEl);
+    group.appendChild(control);
+    wrap.appendChild(group);
+    return control;
+  };
+  const buildSelect = (options, value) => {
+    const select = el("select", "search-input");
+    options.forEach(([code, text]) => {
+      const opt = el("option", "", text);
+      opt.value = code;
+      select.appendChild(opt);
+    });
+    select.value = value;
+    return select;
+  };
 
-  // Apprise URL
-  const urlGroup = el("div");
-  urlGroup.style.cssText = "display:flex;flex-direction:column;gap:6px;";
-  const urlLbl = el("label", "", "Apprise URL");
-  urlLbl.style.cssText = "font-weight:600;font-size:12px;";
-  const urlInput = el("input", "search-input");
+  const eventTypes = eventTypesMeta.map(m => [m.event_type, NOTIF_EVENT_LABELS[m.event_type] || m.event_type]);
+  const typeSel = addField("Event type", buildSelect(eventTypes, existing?.event_type || eventTypesMeta[0]?.event_type));
+
+  const urlInput = addField("Apprise URL", el("input", "search-input"));
   urlInput.type = "text";
   urlInput.placeholder = "http://192.168.1.50:8100/notify/apprise";
   urlInput.value = existing?.apprise_url || "";
-  urlGroup.appendChild(urlLbl);
-  urlGroup.appendChild(urlInput);
-  wrap.appendChild(urlGroup);
 
-  // Title template
-  const titleGroup = el("div");
-  titleGroup.style.cssText = "display:flex;flex-direction:column;gap:6px;";
-  const titleLbl = el("label", "", "Title template");
-  titleLbl.style.cssText = "font-weight:600;font-size:12px;";
-  const titleInput = el("input", "search-input");
+  const titleInput = addField("Title template", el("input", "search-input"));
   titleInput.type = "text";
-  titleGroup.appendChild(titleLbl);
-  titleGroup.appendChild(titleInput);
-  wrap.appendChild(titleGroup);
 
-  // Body template
-  const bodyGroup = el("div");
-  bodyGroup.style.cssText = "display:flex;flex-direction:column;gap:6px;";
-  const bodyLbl = el("label", "", "Body template");
-  bodyLbl.style.cssText = "font-weight:600;font-size:12px;";
-  const bodyInput = el("textarea", "search-input");
+  const bodyInput = addField("Body template", el("textarea", "search-input"));
   bodyInput.rows = 4;
   bodyInput.style.fontFamily = "inherit";
-  bodyGroup.appendChild(bodyLbl);
-  bodyGroup.appendChild(bodyInput);
-  wrap.appendChild(bodyGroup);
 
-  // Variables panel
-  const varsGroup = el("div");
-  varsGroup.style.cssText = "display:flex;flex-direction:column;gap:6px;";
-  const varsLbl = el("label", "", "Available variables (click to insert into body)");
-  varsLbl.style.cssText = "font-weight:600;font-size:12px;";
-  const varsChips = el("div");
+  const varsChips = addField("Available variables (click to insert into body)", el("div"));
   varsChips.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;";
-  varsGroup.appendChild(varsLbl);
-  varsGroup.appendChild(varsChips);
-  wrap.appendChild(varsGroup);
 
-  // Notification type
-  const ntGroup = el("div");
-  ntGroup.style.cssText = "display:flex;flex-direction:column;gap:6px;";
-  const ntLbl = el("label", "", "Notification type");
-  ntLbl.style.cssText = "font-weight:600;font-size:12px;";
-  const ntSel = el("select", "search-input");
-  for (const t of ["info", "success", "warning", "failure"]) {
-    const opt = el("option");
-    opt.value = t;
-    opt.textContent = t;
-    ntSel.appendChild(opt);
-  }
-  ntSel.value = existing?.notification_type || "info";
-  ntGroup.appendChild(ntLbl);
-  ntGroup.appendChild(ntSel);
-  wrap.appendChild(ntGroup);
+  const levels = ["info", "success", "warning", "failure"].map(t => [t, t]);
+  const ntSel = addField("Notification type", buildSelect(levels, existing?.notification_type || "info"));
 
   // Enabled
   const enabledRow = el("label");
