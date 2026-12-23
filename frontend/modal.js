@@ -154,7 +154,9 @@ async function openModal(storeAdamId) {
     if (stale()) return null;
   }
 
-  const loaded = await loadModalAlbum(storeAdamId, stale);
+  // The Watch button needs the watched IDs: an album opened directly can load before
+  // them, and a click on a wrong "☆ Watch" would remove the artist from the watchlist.
+  const [loaded] = await Promise.all([loadModalAlbum(storeAdamId, stale), loadWatchedIds()]);
   if (!loaded || stale()) return null;
   const { album, comparisons, preferredSf, getLookup } = loaded;
   let info = loaded.info;
