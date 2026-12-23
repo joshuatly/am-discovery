@@ -1,9 +1,10 @@
 # Simplification report
 
-Branch `claude/simplify-repo`, from `bdefa64`. Local only: nothing pushed or merged.
+Branch `claude/simplify-repo`, from `bdefa64`.
 
 **Result:** 20 simplifications, one per commit, with no intended change in behaviour. App code is 616 lines
 shorter (885 added, 1,501 removed). API routes, config format, stored data and page output are the same.
+Two bugs found on the way were fixed afterwards, on request, in their own commits.
 
 **What got simpler**
 
@@ -27,24 +28,30 @@ shorter (885 added, 1,501 removed). API routes, config format, stored data and p
 - `494540c`, `f5e6817`: the only known differences. A page that can't be parsed now logs its traceback, and
   `cors_proxy` is read as UTF-8 on Windows.
 
+**Bugs fixed afterwards** (these do change behaviour)
+
+- `d66c322`: a failed album lookup reset the stored music video count to 0 and emptied the list of credited artists.
+  AUDIT.md finding 17 covered only one of the two failure paths. Values already lost come back with the next
+  successful refresh.
+- `f57feba`: an album opened directly could show "☆ Watch" for a watched artist, and clicking it removed them from the
+  watchlist.
+
 **Needs your decision** (not changed)
 
 | # | Proposal | Why |
 |---|---|---|
-| 1 | **Bug:** wait for the watchlist before drawing the album's Watch button | Opening an album link directly can show "☆ Watch" for a watched artist, and clicking it *removes* them from the watchlist. Reproduced in Chromium with metadata source Off |
-| 2 | **Bug:** return no music video count when a lookup fails | A failed refresh still resets the stored count to 0. AUDIT.md finding 17 fixed only one of the two failure paths. Reproduced |
-| 3 | Load the storefront config in one place and drop `state.discoveryStorefronts` | Removes the "recurring bug" described in CLAUDE.md. Visible effect: the New Releases subtitle updates right after saving Settings, not after a reload |
-| 4 | Remove the package build and the `am-discovery` / `am-server` commands, or fix them | The built wheel contains only `client.py` and `main.py`, so neither command can start |
+| 1 | Load the storefront config in one place and drop `state.discoveryStorefronts` | Removes the "recurring bug" described in CLAUDE.md. Visible effect: the New Releases subtitle updates right after saving Settings, not after a reload |
+| 2 | Remove the package build and the `am-discovery` / `am-server` commands, or fix them | The built wheel contains only `client.py` and `main.py`, so neither command can start |
 
 **Checks**
 
 | Check | Start | End |
 |---|---|---|
 | Python tests | 806 passed | 806 passed (11 removed with dead code, 11 added) |
-| Frontend tests | 542 passed | 546 passed (1 removed with dead code, 5 added) |
+| Frontend tests | 542 passed | 547 passed (1 removed with dead code, 6 added) |
 | `ruff check`, `ruff format --check` | clean | clean |
 
-There is no build step, type checker or JS linter, and no TypeScript. I also compared old and new code directly:
+There is no build step, type checker or JS linter, and no TypeScript. I also compared old and new code directly, before the two bug fixes:
 
 - 3,215 simulated page states and clicks: same page, state and requests, except the wording of one existing crash
   and one scenario where the old code also differs from itself between runs.
@@ -78,4 +85,4 @@ Not checked: live Apple Music requests, the Docker image, Safari and Firefox.
 | 8 | Numeric settings keep their default in two places each | done |
 | 9 | Dead code and one unused dev dependency | done |
 | 10 | Config fallbacks that can never apply | done |
-| 11 | Storefront config loaded by five separate guards | proposal 3: it changes behaviour |
+| 11 | Storefront config loaded by five separate guards | proposal 1: it changes behaviour |
