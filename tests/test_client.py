@@ -934,6 +934,17 @@ class TestGetRoomNewReleases(_ConfigIsolatedMixin, unittest.TestCase):
         self.assertEqual(releases[0]["title"], "Test Album")
 
 
+class TestLoadCorsProxy(_ConfigIsolatedMixin, unittest.TestCase):
+    def test_reads_the_config_and_tolerates_a_missing_or_broken_one(self):
+        cases = {'{"cors_proxy": "https://p/?u="}': "https://p/?u=", '{"cors_proxy": null}': "", "{}": "", "{oops": ""}
+        self.assertEqual(client_mod._load_cors_proxy(), "")  # no config.json yet
+        for text, expected in cases.items():
+            with self.subTest(config=text):
+                with open(config.CONFIG_PATH, "w") as f:
+                    f.write(text)
+                self.assertEqual(client_mod._load_cors_proxy(), expected)
+
+
 class TestRoomPageShapes(_ConfigIsolatedMixin, unittest.TestCase):
     """The page's embedded JSON and its album tiles both come in several shapes."""
 

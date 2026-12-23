@@ -12,6 +12,7 @@ import urllib.parse
 import urllib.request
 
 from client_discovery import DiscoveryMixin
+from config import load_config
 
 _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -202,11 +203,9 @@ def _parse_track(item: dict) -> dict | None:
 
 
 def _load_cors_proxy() -> str:
-    """Return cors_proxy from config.json, or empty string if not set."""
-    config_path = os.path.join(_BASE_DIR, "config.json")
+    """Return cors_proxy from config.json, or empty string if not set or unreadable."""
     try:
-        with open(config_path) as f:
-            return json.load(f).get("cors_proxy", "") or ""
+        return load_config().get("cors_proxy") or ""
     except Exception:
         return ""
 
