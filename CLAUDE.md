@@ -75,9 +75,10 @@ utils.js          — API helpers, DOM ($, el), sanitizeHtml, WatchlistPrefs,
                     utils, RELEASE_TYPE_LABELS/ORDER, FORMAT_LABELS,
                     COLLECTION_STATUS_LABELS/TRANSITIONS, debounce, tracklistsDiffer,
                     trackDateRelation, summarizeTrackInfo
-components.js     — formatBadges, artworkEl, placeholderEl, SF color palette + chip
-                    helpers, skeletonGrid, buildHeader, buildPagination,
-                    makeArtistLinks, albumCard
+components.js     — formatBadges, artworkEl, avatarEl, placeholderEl, SF color palette +
+                    chip helpers, skeletonGrid, buildHeader, buildPagination, list page
+                    controls (buildListControls, filterRow, storefrontFilterRow,
+                    alphaIndexEl), makeArtistLinks, setArtistHint, albumCard, albumGrid
 state.js          — global state object, loadWatchedIds, toggleWatch,
                     submitCliSchedulerJob
 status.js         — refreshStatus, triggerRefresh, metadata source widget
@@ -85,7 +86,8 @@ status.js         — refreshStatus, triggerRefresh, metadata source widget
 track-info.js     — album-modal building blocks: buildTracklist, trackInfoLine
                     ("Show info"), buildAlbumInfoBody, buildReleaseInfoSection
                     (collapsible, per-storefront chips)
-modal.js          — openModal (+ per-modal /lookup cache), closeModal, showImageLightbox
+modal.js          — openModal, loadModalAlbum (+ per-modal /lookup cache), buildModalHeader,
+                    buildModalActions, buildSuggestions, closeModal, showImageLightbox
 page-releases.js  — renderArtistReleaseGrid, renderNewReleases, renderAllReleases
 page-artist.js    — renderArtist
 page-watchlist.js — paginateList, WATCHLIST_PAGE_SIZE, renderWatchlist
@@ -327,11 +329,12 @@ Full Swagger docs at `/apidocs`.
 ## Key patterns
 
 - **Room URL discovery:** `client.discover_room_url(storefront)` fetches the storefront's `/new` browse page and locates the new-release room URL automatically. No room URLs are stored in config.
+- **Album records:** `client.album_metadata()` maps a lookup result to the stored fields, and `client.artist_album_record()` builds the full record for an artist fetch. Every route that stores albums uses them, so add a new album field there, not in `server.py` / `api_artists.py`.
 - **Upsert pattern:** `upsert_album()` does `INSERT OR IGNORE` followed by `UPDATE` so concurrent inserts from multiple storefront pollers don't conflict.
 - **Storefront merging:** Each album tracks which storefronts it was seen in; storefronts are merged (not replaced) on each upsert.
 - **Source tracking:** Albums are tagged with `source='discovered'` (from room polling) or `source='artist_fetch'` (manually fetched via artist page). The `view=new` filter shows only discovered ones.
 - **Info fetch caching:** `info_fetched=1` is set once full metadata has been retrieved; subsequent polls skip the expensive API call for known albums.
-- **Track info ("Show info") is live-only, never stored.** `client.get_album_full_info()` normalizes the extra catalog fields into a source-agnostic shape — album: `source`, `storefront`, `record_label`, `copyright`, `content_rating`, `is_complete`, `is_compilation`, `is_single`; per track (`_parse_track`): `id`, `disc_number`, `release_date`, `isrc`, `artist`, `composer`, `genres`, `audio_locale`, `content_rating`, `has_lyrics`, `has_synced_lyrics`, `audio_formats`. The album modal renders it from the `/lookup` response(s) it already fetched for the tracklist / storefront diff — toggling must not trigger another request. All modal lookups go through one per-modal cache (`getLookup(sf)` in `openModal`), so clicking a Release Info storefront chip fetches that storefront at most once and reuses anything already loaded. A new metadata source should fill the same keys (or leave them `None`); the UI omits anything missing.
+- **Track info ("Show info") is live-only, never stored.** `client.get_album_full_info()` normalizes the extra catalog fields into a source-agnostic shape — album: `source`, `storefront`, `record_label`, `copyright`, `content_rating`, `is_complete`, `is_compilation`, `is_single`; per track (`_parse_track`): `id`, `disc_number`, `release_date`, `isrc`, `artist`, `composer`, `genres`, `audio_locale`, `content_rating`, `has_lyrics`, `has_synced_lyrics`, `audio_formats`. The album modal renders it from the `/lookup` response(s) it already fetched for the tracklist / storefront diff — toggling must not trigger another request. All modal lookups go through one per-modal cache (`getLookup(sf)` from `loadModalAlbum`), so clicking a Release Info storefront chip fetches that storefront at most once and reuses anything already loaded. A new metadata source should fill the same keys (or leave them `None`); the UI omits anything missing.
 - **Album modal storefronts (metadata / preferred / home):** the user's metadata storefront (sidebar widget) is always the primary lookup. Two optional comparisons are diffed against it: the **preferred storefront** of the album's first credited watched artist that has one (always on — `preferred_source` comes from `/api/releases/<id>`, or from `/lookup` for albums not in the DB) and **home** (only with the sidebar `+HOME` toggle). Duplicates are skipped; storefronts with identical tracklists are shown once (`groupTracklistComparisons` in `track-info.js`). Metadata source **Off** means no live Apple Music calls at all, so the preferred storefront isn't fetched either — it is still highlighted (`.sf-preferred` ring via `markPreferredSf` / `sfChipHtml(sf, style, preferredSf)`) on chips and the Harmony / CLI Scheduler buttons, which start with metadata → preferred → home.
 - **Concurrent fetches:** `ThreadPoolExecutor(max_workers=10)` is used for batch metadata fetches. Keep individual fetch functions side-effect-free (write to DB only, no shared mutable state).
 
