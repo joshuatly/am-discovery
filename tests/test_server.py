@@ -4,6 +4,7 @@ API route tests live in test_api.py and test_api_watchlist.py.
 """
 
 import contextlib
+import json
 import os
 import tempfile
 import time
@@ -649,37 +650,55 @@ class TestDiscoveryPollMetadata(ServerTestCase):
         client.get_album_full_info.assert_called_once_with("https://u/A1")
         self.assertEqual(self.db.get_album("A1")["release_date"], "2026-10-20")
 
-    def test_failed_refresh_keeps_the_stored_music_video_count(self):
-        """Both routes that refetch known albums, with the real client's "lookup failed" result."""
+    def test_failed_refresh_keeps_what_is_stored(self):
+        """Both routes that refetch known albums, with the real client's "lookup failed" results."""
         import server
         from client import AppleMusicClient
 
         with patch.object(AppleMusicClient, "_get_bearer_token", return_value="t"):
-            failed = AppleMusicClient().get_album_full_info("https://unparseable/")
-        self.assertIsNone(failed["title"])
-        self.db.upsert_album({"store_adam_id": "A1", "title": "T", "storefronts": ["jp"], "music_video_count": 2})
+            real_client = AppleMusicClient()
+        with patch.object(real_client, "_amp_api_get", return_value={}):  # e.g. a 401, or an unknown album
+            failures = {
+                "request failed": real_client.get_album_full_info("https://music.apple.com/jp/album/1"),
+                "bad URL": real_client.get_album_full_info("https://unparseable/"),
+            }
+        artists = [{"id": "ART1", "name": "A"}, {"id": "ART2", "name": "B"}]
+        self.db.upsert_album(
+            {
+                "store_adam_id": "A1",
+                "title": "T",
+                "storefronts": ["jp"],
+                "music_video_count": 2,
+                "artists_json": artists,
+            }
+        )
         self.db.add_to_watchlist("ART1", "Artist")
 
         inline_threading = MagicMock()  # runs the artist page's background job at once
         inline_threading.Thread.side_effect = lambda target, **_kw: MagicMock(start=target)
 
         for route in ("watchlist poll", "artist page"):
-            with (
-                self.subTest(route=route),
-                patch("server.AppleMusicClient") as poll_cls,
-                patch("api_artists.AppleMusicClient", poll_cls),
-                patch("api_artists.threading", inline_threading),
-                patch("server._schedule_watchlist_next"),
-            ):
-                client = poll_cls.return_value
-                client.get_artist_all_releases.return_value = ([{"storeAdamID": "A1", "title": "T"}], {"name": "A"})
-                client.get_album_full_info.return_value = dict(failed)
-                if route == "artist page":
-                    self.client.post("/api/artists/ART1/fetch?storefront=jp")
-                else:
-                    server._do_watchlist_poll()
-                client.get_album_full_info.assert_called_once()
-                self.assertEqual(self.db.get_album("A1")["music_video_count"], 2)
+            for failure, info in failures.items():
+                with self.db.get_conn() as conn:  # due a refresh again
+                    conn.execute("UPDATE watched_artists SET last_refreshed = NULL")
+                with (
+                    self.subTest(route=route, failure=failure),
+                    patch("server.AppleMusicClient") as poll_cls,
+                    patch("api_artists.AppleMusicClient", poll_cls),
+                    patch("api_artists.threading", inline_threading),
+                    patch("server._schedule_watchlist_next"),
+                ):
+                    client = poll_cls.return_value
+                    client.get_artist_all_releases.return_value = ([{"storeAdamID": "A1", "title": "T"}], {"name": "A"})
+                    client.get_album_full_info.return_value = dict(info)
+                    if route == "artist page":
+                        self.client.post("/api/artists/ART1/fetch?storefront=jp")
+                    else:
+                        server._do_watchlist_poll()
+                    client.get_album_full_info.assert_called_once()
+                    row = self.db.get_album("A1")
+                    self.assertEqual(row["music_video_count"], 2)
+                    self.assertEqual(json.loads(row["artists_json"]), artists)
 
     def test_album_whose_details_arrive_late_still_sends_an_alert(self):
         import notifications

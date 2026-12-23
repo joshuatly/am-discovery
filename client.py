@@ -460,6 +460,10 @@ class AppleMusicClient(DiscoveryMixin):
         )
 
         item = (data.get("data") or [{}])[0]
+        if not item:
+            # Failed lookup: keep every field None. An empty artist list or a music
+            # video count of 0 would overwrite the stored values on a refresh.
+            return result
         attrs = item.get("attributes", {})
         rels = item.get("relationships", {})
 
