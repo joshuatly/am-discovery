@@ -31,7 +31,7 @@ def _require_mb_scan_enabled():
     separately in seeding.py) from doing MusicBrainz work while the feature
     is turned off.
     """
-    if not load_config().get("mb_scan_enabled", True):
+    if not load_config()["mb_scan_enabled"]:
         return jsonify({"error": "musicbrainz_admin_disabled"}), 403
 
 
@@ -311,7 +311,7 @@ def api_admin_releases():
         return jsonify({"error": "page and per_page must be positive"}), 400
     per_page = min(per_page, 200)
 
-    home_storefront = load_config().get("home_storefront", "")
+    home_storefront = load_config()["home_storefront"]
     rows, total = db.get_seeding_releases(
         sort=sort,
         include_hidden=include_hidden,

@@ -259,8 +259,8 @@ def api_cli_scheduler_submit():
         description: CLI Scheduler not configured
     """
     cfg = load_config()
-    scheduler_url = cfg.get("cli_scheduler_url", "").rstrip("/")
-    preset = cfg.get("cli_scheduler_preset", "")
+    scheduler_url = cfg["cli_scheduler_url"].rstrip("/")
+    preset = cfg["cli_scheduler_preset"]
     if not scheduler_url:
         return jsonify({"error": "CLI Scheduler not configured"}), 503
 

@@ -82,7 +82,7 @@ def _do_poll():
     success = False
     try:
         cfg = load_config()
-        storefronts = cfg.get("check_storefronts", [])
+        storefronts = cfg["check_storefronts"]
         client = AppleMusicClient()
 
         # 1. Discover new releases from each storefront
@@ -158,7 +158,7 @@ def _do_poll():
             len(known_ids),
         )
 
-        home_sf = cfg.get("home_storefront", "us")
+        home_sf = cfg["home_storefront"]
 
         # 3. Fetch full info for new / previously failed albums (concurrent).
         def fetch_full(aid):
@@ -334,9 +334,9 @@ def _do_watchlist_poll():
     _watchlist_running = True
     try:
         cfg = load_config()
-        batch_size = cfg.get("watchlist_poll_batch_size", 5)
-        refresh_days = cfg.get("watchlist_refresh_interval_days", 7)
-        home_sf = cfg.get("home_storefront", "my")
+        batch_size = cfg["watchlist_poll_batch_size"]
+        refresh_days = cfg["watchlist_refresh_interval_days"]
+        home_sf = cfg["home_storefront"]
 
         artists = _next_watchlist_batch(batch_size, refresh_days)
         if not artists:

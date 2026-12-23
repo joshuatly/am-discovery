@@ -178,8 +178,8 @@ def run_seeding_cycle(force: bool = False) -> dict:
     unavailable — the caller reschedules sooner in that case.
     """
     cfg = load_config()
-    artist_batch = cfg.get("mb_scan_artist_batch", 3)
-    recheck_days = 0 if force else cfg.get("mb_artist_recheck_days", 7)
+    artist_batch = cfg["mb_scan_artist_batch"]
+    recheck_days = 0 if force else cfg["mb_artist_recheck_days"]
 
     summary = {"mbid_suggested": 0, "releases_scanned": 0, "flagged": 0}
 
@@ -257,7 +257,7 @@ def _do_scan(force: bool = False):
 def _schedule_next(override_delay=None):
     global _timer
     try:
-        enabled = load_config().get("mb_scan_enabled", True)
+        enabled = load_config()["mb_scan_enabled"]
     except (OSError, ValueError) as e:
         # Keep the timer alive; the next cycle does no work until config.json is readable.
         logger.error("[Seeding] Cannot read config.json (%s); trying again next cycle", e)
@@ -366,7 +366,7 @@ def bulk_mbid_search_status() -> dict:
 def init_scheduler():
     """Start the seeding scanner timer (idempotent-ish; called from server startup)."""
     cfg = load_config()
-    if not cfg.get("mb_scan_enabled", True):
+    if not cfg["mb_scan_enabled"]:
         logger.info("[Seeding] Scanner disabled in config")
         return
     interval = interval_sec("mb_scan_interval_minutes", 60)
@@ -379,7 +379,7 @@ def init_scheduler():
 def apply_enabled_change() -> None:
     """Start or stop the scanner after ``mb_scan_enabled`` was changed at runtime."""
     global _timer
-    if load_config().get("mb_scan_enabled", True):
+    if load_config()["mb_scan_enabled"]:
         if not _running:  # a running cycle re-arms the timer itself
             init_scheduler()
         return
@@ -393,12 +393,12 @@ def apply_enabled_change() -> None:
 def status() -> dict:
     """Lightweight status for the admin page."""
     cfg = load_config()
-    recheck_days = cfg.get("mb_artist_recheck_days", 7)
+    recheck_days = cfg["mb_artist_recheck_days"]
     return {
-        "enabled": cfg.get("mb_scan_enabled", True),
+        "enabled": cfg["mb_scan_enabled"],
         "running": _running,
-        "interval_minutes": cfg.get("mb_scan_interval_minutes", 60),
-        "artist_batch": cfg.get("mb_scan_artist_batch", 3),
+        "interval_minutes": cfg["mb_scan_interval_minutes"],
+        "artist_batch": cfg["mb_scan_artist_batch"],
         "recheck_days": recheck_days,
         "pending_mbid_scan": db.count_artists_pending_mbid_scan(recheck_days),
         "seeding_release_count": db.count_seeding_releases(),

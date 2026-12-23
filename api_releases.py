@@ -185,7 +185,7 @@ def api_check_storefronts(store_adam_id):
 
     """
     cfg = load_config()
-    storefronts = cfg.get("check_storefronts", ["jp", "my", "us", "hk", "tw", "sg"])
+    storefronts = cfg["check_storefronts"]
     client = AppleMusicClient()
     result = client.check_storefront_availability(store_adam_id, storefronts)
     return jsonify(result)

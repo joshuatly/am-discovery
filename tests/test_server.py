@@ -988,6 +988,7 @@ class TestWatchlistPollFailures(ServerTestCase):
 
     def _poll(self, results, batch_size=5):
         """Run one poll; ``results`` maps artist ID -> return value or exception. Returns IDs looked up."""
+        import config
         import server
 
         looked_up = []
@@ -1003,7 +1004,9 @@ class TestWatchlistPollFailures(ServerTestCase):
         with (
             patch("server.AppleMusicClient") as mock_cls,
             patch("server._schedule_watchlist_next"),
-            patch.object(server, "load_config", return_value={"watchlist_poll_batch_size": batch_size}),
+            patch.object(
+                server, "load_config", return_value={**config._DEFAULTS, "watchlist_poll_batch_size": batch_size}
+            ),
         ):
             mock_cls.return_value.get_artist_all_releases.side_effect = lookup
             server._do_watchlist_poll()

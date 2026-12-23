@@ -497,7 +497,7 @@ def _on_send_failure(event_id: str | None, message: str) -> None:
         if not ev:
             return
         new_count = (ev.get("consecutive_failures") or 0) + 1
-        max_failures = _get_notifications_block(load_config()).get("max_failures", 5)
+        max_failures = _get_notifications_block(load_config())["max_failures"]
         fields = {"consecutive_failures": new_count}
         if new_count >= max_failures:
             fields["enabled"] = False
@@ -512,7 +512,7 @@ def _on_send_failure(event_id: str | None, message: str) -> None:
 
 
 def _worker_loop() -> None:
-    rate_limit = max(1, _get_notifications_block(load_config()).get("rate_limit_per_sec", 1))
+    rate_limit = max(1, _get_notifications_block(load_config())["rate_limit_per_sec"])
     interval = 1.0 / rate_limit
     while True:
         try:
@@ -545,15 +545,15 @@ def init() -> None:
     if _started:
         return
     block = _get_notifications_block(load_config())
-    _queue = queue.Queue(maxsize=block.get("queue_max_size", 100))
+    _queue = queue.Queue(maxsize=block["queue_max_size"])
     _thread = threading.Thread(target=_worker_loop, name="apprise-sender", daemon=True)
     _thread.start()
     _started = True
     logger.info(
         "[notifications] started (queue_max_size=%d, rate_limit_per_sec=%d, max_failures=%d)",
-        block.get("queue_max_size", 100),
-        block.get("rate_limit_per_sec", 1),
-        block.get("max_failures", 5),
+        block["queue_max_size"],
+        block["rate_limit_per_sec"],
+        block["max_failures"],
     )
 
 
@@ -625,7 +625,7 @@ def _run_scan() -> None:
     try:
         cfg = load_config()
         interval = _scan_interval_sec()
-        max_age_days = max(0, int(cfg.get("notification_max_release_age_days", 7)))
+        max_age_days = max(0, int(cfg["notification_max_release_age_days"]))
         now = int(time.time())
 
         today_local = format_local_date(now)
@@ -705,6 +705,6 @@ def init_scanner() -> None:
     cfg = load_config()
     logger.info(
         "[notifications] scanner started (interval=%dm, max_release_age_days=%d)",
-        cfg.get("notification_scan_interval_minutes", 10),
-        cfg.get("notification_max_release_age_days", 7),
+        cfg["notification_scan_interval_minutes"],
+        cfg["notification_max_release_age_days"],
     )
