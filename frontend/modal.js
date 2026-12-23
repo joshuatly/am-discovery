@@ -386,6 +386,12 @@ function buildModalHeader(album, comparisons, preferredSf) {
   return header;
 }
 
+function buildActionRow(label, ...parts) {
+  const row = el("div", "cli-scheduler-section");
+  row.append(el("span", "cli-scheduler-label", label), ...parts);
+  return row;
+}
+
 // Apple Music link, Check Storefronts, and the CLI Scheduler / MusicBrainz /
 // Harmony rows.
 function buildModalActions(album, preferredSf) {
@@ -405,8 +411,8 @@ function buildModalActions(album, preferredSf) {
   sfResultContainer.style.fontSize = "14px";
   sfResultContainer.style.lineHeight = "1.5";
 
-  let cliBtns = null;
-  let harmonyBtns = null;
+  const cliBtns = el("div", "cli-scheduler-btns");
+  const harmonyBtns = el("div", "cli-scheduler-btns");
   let harmonyUpc = album.upc || null;
 
   const makeHarmonyBtn = (storefront) => {
@@ -422,28 +428,33 @@ function buildModalActions(album, preferredSf) {
     btn.addEventListener("click", async () => {
       btn.textContent = "…";
       btn.disabled = true;
-      try {
-        const status = await submitCliSchedulerJob(storefront, album.store_adam_id);
-        if (status === 201) {
-          btn.textContent = `✓ ${storefront.toUpperCase()}`;
-          btn.className = "btn-cli-sf cli-sf-success";
-        } else if (status === 400) {
-          btn.textContent = `✗ ${storefront.toUpperCase()}`;
-          btn.className = "btn-cli-sf cli-sf-error";
-          btn.disabled = false;
-        } else {
-          btn.textContent = `! ${storefront.toUpperCase()}`;
-          btn.className = "btn-cli-sf cli-sf-unreachable";
-          btn.disabled = false;
-        }
-      } catch {
-        btn.textContent = `! ${storefront.toUpperCase()}`;
-        btn.className = "btn-cli-sf cli-sf-unreachable";
-        btn.disabled = false;
-      }
-      markPreferredSf(btn, storefront, preferredSf);  // className resets above drop it
+      const status = await submitCliSchedulerJob(storefront, album.store_adam_id).catch(() => null);
+      const [mark, outcome] = { 201: ["✓", "success"], 400: ["✗", "error"] }[status] || ["!", "unreachable"];
+      btn.textContent = `${mark} ${storefront.toUpperCase()}`;
+      btn.className = `btn-cli-sf cli-sf-${outcome}`;
+      btn.disabled = status === 201;
+      markPreferredSf(btn, storefront, preferredSf);  // the className reset dropped it
     });
     return markPreferredSf(btn, storefront, preferredSf);
+  };
+
+  const showCliBtns = (sfs) => cliBtns.replaceChildren(...sfs.map(sf => makeCliBtn(sf)));
+  const showHarmonyBtns = (sfs) => harmonyBtns.replaceChildren(...sfs.map(sf => makeHarmonyBtn(sf)));
+
+  // CLI Scheduler / Harmony start with: metadata storefront, the watched
+  // artist's preferred storefront, then home ("Check Storefronts" replaces them).
+  const actionSfs = [...new Set([state.metadataStorefront, preferredSf, state.homeStorefront].filter(Boolean))];
+  showCliBtns(actionSfs);
+  showHarmonyBtns(actionSfs);
+
+  const addCheckResult = (label, chips) => {
+    if (!chips.length) return;
+    const row = el("div", "sf-result-row");
+    row.appendChild(el("span", "sf-result-label", label));
+    const wrap = el("div", "sf-result-chips");
+    wrap.append(...chips);
+    row.appendChild(wrap);
+    sfResultContainer.appendChild(row);
   };
 
   sfCheckBtn.addEventListener("click", async () => {
@@ -456,40 +467,21 @@ function buildModalActions(album, preferredSf) {
       sfResultContainer.innerHTML = "";
       sfResultContainer.style.display = "";
 
-      if (res.available.length > 0) {
-        const row = el("div", "sf-result-row");
-        row.appendChild(el("span", "sf-result-label", "Available"));
-        const chips = el("div", "sf-result-chips");
-        res.available.forEach(sf => {
-          const a = el("a", `sf-chip ${sf}`, sf.toUpperCase());
-          applysfChipColor(a, sf);
-          a.href = `https://music.apple.com/${sf}/album/${album.store_adam_id}`;
-          a.target = "_blank";
-          a.rel = "noopener";
-          chips.appendChild(markPreferredSf(a, sf, preferredSf));
-        });
-        row.appendChild(chips);
-        sfResultContainer.appendChild(row);
+      addCheckResult("Available", res.available.map(sf => {
+        const a = el("a", `sf-chip ${sf}`, sf.toUpperCase());
+        applysfChipColor(a, sf);
+        a.href = `https://music.apple.com/${sf}/album/${album.store_adam_id}`;
+        a.target = "_blank";
+        a.rel = "noopener";
+        return markPreferredSf(a, sf, preferredSf);
+      }));
+      addCheckResult("Unavailable", res.unavailable.map(sf =>
+        markPreferredSf(el("span", "sf-chip sf-chip-dim", sf.toUpperCase()), sf, preferredSf)));
 
-        if (state.cliSchedulerEnabled && cliBtns) {
-          cliBtns.innerHTML = "";
-          res.available.forEach(sf => cliBtns.appendChild(makeCliBtn(sf)));
-        }
-        if (harmonyBtns) {
-          harmonyBtns.innerHTML = "";
-          res.available.forEach(sf => harmonyBtns.appendChild(makeHarmonyBtn(sf)));
-        }
+      if (res.available.length) {
+        showCliBtns(res.available);
+        showHarmonyBtns(res.available);
       }
-
-      if (res.unavailable.length > 0) {
-        const row = el("div", "sf-result-row");
-        row.appendChild(el("span", "sf-result-label", "Unavailable"));
-        const chips = el("div", "sf-result-chips");
-        res.unavailable.forEach(sf => chips.appendChild(markPreferredSf(el("span", "sf-chip sf-chip-dim", sf.toUpperCase()), sf, preferredSf)));
-        row.appendChild(chips);
-        sfResultContainer.appendChild(row);
-      }
-
     } catch {
       sfCheckBtn.textContent = "Check Failed";
       sfCheckBtn.disabled = false;
@@ -498,24 +490,8 @@ function buildModalActions(album, preferredSf) {
   actions.appendChild(sfCheckBtn);
   actions.appendChild(sfResultContainer);
 
-  // CLI Scheduler / Harmony start with: metadata storefront, the watched
-  // artist's preferred storefront, then home ("Check Storefronts" replaces them).
-  const actionSfs = [...new Set([state.metadataStorefront, preferredSf, state.homeStorefront].filter(Boolean))];
+  if (state.cliSchedulerEnabled) actions.appendChild(buildActionRow("CLI Scheduler", cliBtns));
 
-  if (state.cliSchedulerEnabled) {
-    const initialSfs = actionSfs;
-    const cliSection = el("div", "cli-scheduler-section");
-    const cliLabel = el("span", "cli-scheduler-label", "CLI Scheduler");
-    cliBtns = el("div", "cli-scheduler-btns");
-    initialSfs.forEach(sf => cliBtns.appendChild(makeCliBtn(sf)));
-    cliSection.appendChild(cliLabel);
-    cliSection.appendChild(cliBtns);
-    actions.appendChild(cliSection);
-  }
-
-  // --- MusicBrainz check row ---
-  const mbSection = el("div", "cli-scheduler-section");
-  const mbLabel = el("span", "cli-scheduler-label", "MusicBrainz");
   const mbResult = el("span", "mb-result");
   const mbCheckBtn = el("button", "btn-cli-sf", "Check");
   mbCheckBtn.addEventListener("click", async () => {
@@ -525,8 +501,8 @@ function buildModalActions(album, preferredSf) {
       const res = await API.get(musicBrainzCheckUrl(album));
       if (res.found && res.releases && res.releases.length) {
         mbResult.innerHTML = "";
-        const methodNote = res.method === "title_artist" ? el("span", "mb-method-note", "~") : null;
-        if (methodNote) {
+        if (res.method === "title_artist") {
+          const methodNote = el("span", "mb-method-note", "~");
           methodNote.title = "Matched by title + artist (no barcode) — verify before using";
           mbResult.appendChild(methodNote);
         }
@@ -540,10 +516,6 @@ function buildModalActions(album, preferredSf) {
         });
         mbCheckBtn.textContent = "✓";
         mbCheckBtn.className = "btn-cli-sf cli-sf-success";
-      } else if (res.upc || res.error === undefined) {
-        mbResult.textContent = "Not found";
-        mbCheckBtn.textContent = "✗";
-        mbCheckBtn.className = "btn-cli-sf cli-sf-error";
       } else {
         mbResult.textContent = "Not found";
         mbCheckBtn.textContent = "✗";
@@ -552,11 +524,7 @@ function buildModalActions(album, preferredSf) {
       // Update Harmony buttons with UPC from response
       if (res.upc && !harmonyUpc) {
         harmonyUpc = res.upc;
-        if (harmonyBtns) {
-          const currentSfs = Array.from(harmonyBtns.children).map(b => b.textContent.toLowerCase());
-          harmonyBtns.innerHTML = "";
-          currentSfs.forEach(sf => harmonyBtns.appendChild(makeHarmonyBtn(sf)));
-        }
+        showHarmonyBtns(Array.from(harmonyBtns.children).map(b => b.textContent.toLowerCase()));
       }
     } catch {
       mbCheckBtn.textContent = "!";
@@ -564,20 +532,8 @@ function buildModalActions(album, preferredSf) {
       mbCheckBtn.disabled = false;
     }
   });
-  mbSection.appendChild(mbLabel);
-  mbSection.appendChild(mbCheckBtn);
-  mbSection.appendChild(mbResult);
-  actions.appendChild(mbSection);
-
-  // --- Harmony seed row ---
-  const harmonyInitialSfs = actionSfs;
-  const harmonySection = el("div", "cli-scheduler-section");
-  const harmonyLabel = el("span", "cli-scheduler-label", "Harmony");
-  harmonyBtns = el("div", "cli-scheduler-btns");
-  harmonyInitialSfs.forEach(sf => harmonyBtns.appendChild(makeHarmonyBtn(sf)));
-  harmonySection.appendChild(harmonyLabel);
-  harmonySection.appendChild(harmonyBtns);
-  actions.appendChild(harmonySection);
+  actions.appendChild(buildActionRow("MusicBrainz", mbCheckBtn, mbResult));
+  actions.appendChild(buildActionRow("Harmony", harmonyBtns));
 
   return actions;
 }
