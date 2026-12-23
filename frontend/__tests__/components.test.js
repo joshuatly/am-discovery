@@ -930,3 +930,23 @@ describe("filterRow", () => {
     state.configuredStorefronts = saved;
   });
 });
+
+describe("alphaIndexEl", () => {
+  test("enables listed letters, highlights those on the current page and jumps to a letter's first page", () => {
+    const onJump = jest.fn();
+    const entries = ["9lives", "Abba", "abc", "Air", "Zed"].map((name, i) => [
+      ctx.appWindow.indexLetter(name),
+      Math.floor(i / 2),
+    ]); // pages: [#, A], [A, A], [Z]
+    const buttons = [...ctx.appWindow.alphaIndexEl(entries, 1, onJump).children];
+    expect(buttons.map(b => b.textContent).join("")).toBe("#ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    expect(buttons.filter(b => !b.disabled).map(b => b.textContent)).toEqual(["#", "A", "Z"]);
+    expect(buttons.filter(b => b.classList.contains("current")).map(b => b.textContent)).toEqual(["A"]);
+    buttons[1].click();
+    expect(onJump).toHaveBeenCalledWith("A", 0);
+  });
+
+  test("indexLetter files non-Latin and missing names under #", () => {
+    expect(["é", "張", "", null].map(ctx.appWindow.indexLetter)).toEqual(["#", "#", "#", "#"]);
+  });
+});

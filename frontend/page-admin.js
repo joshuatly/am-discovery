@@ -291,12 +291,6 @@ function adminArtistRow(a, onChange) {
 // ---------------------------------------------------------------------------
 // Releases tab
 // ---------------------------------------------------------------------------
-// First display letter for an artist name, "#" for anything non-alphabetic.
-function adminReleaseLetter(name) {
-  const first = ((name || "?")[0] || "?").toUpperCase();
-  return /[A-Z]/.test(first) ? first : "#";
-}
-
 // Releases per admin page. The endpoint is paginated server-side so the
 // response stays small regardless of how large the seeding backlog grows —
 // `total` (used for the count badge and pagination) still reflects the full
@@ -480,7 +474,7 @@ async function renderAdminReleases(container) {
     pageNames.forEach(artistName => {
       const g = groups[artistName];
       const header = el("div", "admin-group-header");
-      header.dataset.letter = adminReleaseLetter(artistName);
+      header.dataset.letter = indexLetter(artistName);
       header.appendChild(el("span", "admin-group-name", artistName));
       header.appendChild(el("span", "admin-group-count", `${g.length}`));
       const artistId = g[0].artist_id;
@@ -506,44 +500,14 @@ async function renderAdminReleases(container) {
     // A–Z index spanning the *full* filtered set — enabled letters jump to
     // whichever page holds that letter's first group, then scroll to it.
     if (sortedNames.length > 1) {
-      const letterFirstPage = {};
-      const letterLastPage = {};
-      pages.forEach((names, pIdx) => {
-        names.forEach(name => {
-          const letter = adminReleaseLetter(name);
-          if (!(letter in letterFirstPage)) letterFirstPage[letter] = pIdx;
-          letterLastPage[letter] = pIdx;
+      const entries = pages.flatMap((names, i) => names.map(name => [indexLetter(name), i]));
+      alphaIndexContainer.appendChild(alphaIndexEl(entries, safePage, async (letter, targetPage) => {
+        await gotoPage(targetPage + 1);
+        requestAnimationFrame(() => {
+          container.querySelector(`.admin-group-header[data-letter="${letter}"]`)
+            ?.scrollIntoView({ behavior: "smooth", block: "start" });
         });
-      });
-      const alphaIndex = el("div", "alpha-index");
-      const letters = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
-      letters.forEach(letter => {
-        const btn = el("button", "alpha-index-btn");
-        btn.textContent = letter;
-        if (letter in letterFirstPage) {
-          btn.classList.add("has-artists");
-          const targetPage = letterFirstPage[letter];
-          if (safePage >= targetPage && safePage <= letterLastPage[letter]) btn.classList.add("current");
-          btn.addEventListener("click", () => {
-            state.adminReleasePage = targetPage + 1;
-            renderAdminReleases(container).then(() => {
-              requestAnimationFrame(() => {
-                const headers = container.querySelectorAll(".admin-group-header");
-                for (const h of headers) {
-                  if (h.dataset.letter === letter) {
-                    h.scrollIntoView({ behavior: "smooth", block: "start" });
-                    break;
-                  }
-                }
-              });
-            });
-          });
-        } else {
-          btn.disabled = true;
-        }
-        alphaIndex.appendChild(btn);
-      });
-      alphaIndexContainer.appendChild(alphaIndex);
+      }));
     }
 
     listWrap.appendChild(pageLayout);

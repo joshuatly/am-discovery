@@ -88,8 +88,7 @@ async function renderWatchlist(main, preferredSourceFilter = "", collectionStatu
   function makeWatchedCard(artist) {
     const card = el("div", "watchlist-card");
     card.dataset.artistId = artist.artist_id;
-    const _displayFirst = ((artist.alt_name || artist.name || "?")[0]).toUpperCase();
-    card.dataset.displayLetter = /[A-Z]/.test(_displayFirst) ? _displayFirst : "#";
+    card.dataset.displayLetter = indexLetter(artist.alt_name || artist.name);
 
     const avatar = el("div", "watchlist-avatar");
     if (artist.artwork_url) {
@@ -266,44 +265,14 @@ async function renderWatchlist(main, preferredSourceFilter = "", collectionStatu
     // Build A-Z index (only when sorted by name with no active search and multiple pages)
     alphaIndexContainer.innerHTML = "";
     if (!q && sortFilter === "name" && filtered.length > WATCHLIST_PAGE_SIZE) {
-      const alphaIndex = el("div", "alpha-index");
-      const letters = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
-      const letterFirstPage = {};
-      const letterLastPage = {};
-      filtered.forEach((artist, i) => {
-        const displayName = (artist.alt_name || artist.name || "?");
-        const firstChar = displayName[0].toUpperCase();
-        const letter = /[A-Z]/.test(firstChar) ? firstChar : "#";
-        const page = Math.floor(i / WATCHLIST_PAGE_SIZE);
-        if (!(letter in letterFirstPage)) letterFirstPage[letter] = page;
-        letterLastPage[letter] = page;
-      });
-      letters.forEach(letter => {
-        const btn = el("button", "alpha-index-btn");
-        btn.textContent = letter;
-        if (letter in letterFirstPage) {
-          btn.classList.add("has-artists");
-          const targetPage = letterFirstPage[letter];
-          // Highlight whenever the current page falls within this letter's page range.
-          if (safePage >= targetPage && safePage <= letterLastPage[letter]) btn.classList.add("current");
-          btn.addEventListener("click", () => {
-            renderGrid("", targetPage);
-            requestAnimationFrame(() => {
-              const cards = grid.querySelectorAll(".watchlist-card");
-              for (const card of cards) {
-                if (card.dataset.displayLetter === letter) {
-                  card.scrollIntoView({ behavior: "smooth", block: "start" });
-                  break;
-                }
-              }
-            });
-          });
-        } else {
-          btn.disabled = true;
-        }
-        alphaIndex.appendChild(btn);
-      });
-      alphaIndexContainer.appendChild(alphaIndex);
+      const entries = filtered.map((a, i) => [indexLetter(a.alt_name || a.name), Math.floor(i / WATCHLIST_PAGE_SIZE)]);
+      alphaIndexContainer.appendChild(alphaIndexEl(entries, safePage, (letter, targetPage) => {
+        renderGrid("", targetPage);
+        requestAnimationFrame(() => {
+          grid.querySelector(`.watchlist-card[data-display-letter="${letter}"]`)
+            ?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      }));
     }
   }
 

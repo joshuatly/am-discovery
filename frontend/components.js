@@ -233,6 +233,37 @@ function storefrontFilterRow(label, active, onPick) {
   });
 }
 
+// Letter an artist is listed under in an A–Z index: "#" for anything but A–Z.
+function indexLetter(name) {
+  const first = (name || "?")[0].toUpperCase();
+  return /[A-Z]/.test(first) ? first : "#";
+}
+
+// A–Z index for a paginated alphabetical list. `entries` is [letter, page] for
+// every item, in list order; letters without items are disabled and those on
+// `currentPage` are highlighted. A click calls onJump(letter, its first page).
+function alphaIndexEl(entries, currentPage, onJump) {
+  const firstPage = {};
+  const lastPage = {};
+  entries.forEach(([letter, page]) => {
+    firstPage[letter] ??= page;
+    lastPage[letter] = page;
+  });
+  const index = el("div", "alpha-index");
+  [..."#ABCDEFGHIJKLMNOPQRSTUVWXYZ"].forEach(letter => {
+    const btn = el("button", "alpha-index-btn", letter);
+    if (letter in firstPage) {
+      btn.classList.add("has-artists");
+      if (currentPage >= firstPage[letter] && currentPage <= lastPage[letter]) btn.classList.add("current");
+      btn.addEventListener("click", () => onJump(letter, firstPage[letter]));
+    } else {
+      btn.disabled = true;
+    }
+    index.appendChild(btn);
+  });
+  return index;
+}
+
 // Search box of a list page. `run(query)` re-renders the page, which replaces
 // the box itself, so focus, caret and the exact text are carried over to the new
 // one and typing isn't interrupted. Text still being composed in an IME (Chinese,
