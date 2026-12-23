@@ -822,6 +822,150 @@ class TestWatchlistPollMetadata(ServerTestCase):
         self.assertEqual(mock_db.upsert_album.call_args.args[0]["info_fetched"], 1)
 
 
+class TestStoredRecords(ServerTestCase):
+    """The exact album and artist fields each fetch route hands to the database."""
+
+    INFO = {
+        "title": "Info Title",
+        "artist": "Info Artist",
+        "release_date": "2026-10-20",
+        "artwork_url": "https://art",
+        "track_count": 14,
+        "music_video_count": 2,
+        "genre": "Pop",
+        "description": "Desc",
+        "artist_id": "MAIN",
+        "artist_url": "https://artist",
+        "artists": [{"id": "MAIN", "name": "Main"}],
+        "audio_formats": ["lossless"],
+        "upc": "123",
+        "tracks": [{"title": "not stored"}],
+        "record_label": "not stored",
+    }
+    METADATA = {
+        "release_date": "2026-10-20",
+        "artwork_url": "https://art",
+        "track_count": 14,
+        "music_video_count": 2,
+        "genre": "Pop",
+        "description": "Desc",
+        "artist_id": "MAIN",
+        "artist_url": "https://artist",
+        "artists_json": [{"id": "MAIN", "name": "Main"}],
+        "audio_formats": ["lossless"],
+        "upc": "123",
+        "info_fetched": 1,
+    }
+    ARTIST = {
+        "name": "Main",
+        "artwork_url": "https://face",
+        "genre": "Pop",
+        "born_or_formed": "1990",
+        "origin": "Tokyo",
+        "artist_bio": "Bio",
+        "is_group": False,
+    }
+
+    def _fetch_artist(self, route, release, existing=None, info=INFO):
+        """Run one artist fetch; return the upsert_album record and the mock db."""
+        import server
+
+        inline_threading = MagicMock()  # runs the artist page's background job at once
+        inline_threading.Thread.side_effect = lambda target, **_kw: MagicMock(start=target)
+        mock_db = MagicMock()
+        mock_db.get_artists_needing_refresh.return_value = [{"artist_id": "ART1", "preferred_source": "jp"}]
+        mock_db.get_album.return_value = existing
+        with (
+            patch("server.db", mock_db),
+            patch("api_artists.db", mock_db),
+            patch("server.AppleMusicClient") as client_cls,
+            patch("api_artists.AppleMusicClient", client_cls),
+            patch("api_artists.threading", inline_threading),
+            patch("server._schedule_watchlist_next"),
+        ):
+            client_cls.return_value.get_artist_all_releases.return_value = ([release], dict(self.ARTIST))
+            client_cls.return_value.get_album_full_info.return_value = dict(info)
+            if route == "artist page":
+                self.client.post("/api/artists/ART1/fetch?storefront=jp")
+            else:
+                server._do_watchlist_poll()
+            client_cls.return_value.get_album_full_info.assert_called_once_with("https://music.apple.com/jp/album/A1")
+        mock_db.upsert_album.assert_called_once()
+        return mock_db.upsert_album.call_args.args[0], mock_db
+
+    def test_artist_fetch_routes_store_the_same_record(self):
+        release = {"storeAdamID": "A1", "title": "T", "artist": "A", "url": "https://u", "release_type": "live-albums"}
+        expected = {
+            "store_adam_id": "A1",
+            "url": "https://u",
+            "storefronts": ["jp"],
+            **self.METADATA,
+            "release_type": "live-albums",
+            "source": "artist_fetch",
+        }
+        for route in ("artist page", "watchlist poll"):
+            with self.subTest(route=route, album="new"):
+                record, mock_db = self._fetch_artist(route, release)
+                self.assertEqual(record, {**expected, "title": "T", "artist": "A"})
+                mock_db.upsert_artist.assert_called_once_with("ART1", **self.ARTIST)
+            with self.subTest(route=route, album="known"):
+                # The title and artist already stored are left alone.
+                record, _ = self._fetch_artist(route, release, existing={"store_adam_id": "A1"})
+                self.assertEqual(record, expected)
+
+    def test_artist_fetch_routes_fill_gaps_the_same_way(self):
+        release = {"storeAdamID": "A1", "storefronts": ["jp", "us"]}
+        for route in ("artist page", "watchlist poll"):
+            with self.subTest(route=route):
+                record, _ = self._fetch_artist(route, release, info={"title": None})
+                self.assertEqual(
+                    record,
+                    {
+                        "store_adam_id": "A1",
+                        "url": "https://music.apple.com/jp/album/A1",
+                        "storefronts": ["jp", "us"],
+                        **dict.fromkeys(self.METADATA),
+                        "artist_id": "ART1",
+                        "info_fetched": 0,
+                        "release_type": None,
+                        "source": "artist_fetch",
+                        "title": "Unknown",
+                        "artist": None,
+                    },
+                )
+
+    def test_discovery_record(self):
+        import server
+
+        room = [{"storeAdamID": "A1", "title": "T", "artist": "A", "url": "https://u", "storefronts": ["jp"]}]
+        with (
+            patch("server.db") as mock_db,
+            patch("server.AppleMusicClient") as client_cls,
+            patch("server._schedule_next"),
+            patch.object(server, "load_config", return_value={"check_storefronts": ["jp"], "home_storefront": "us"}),
+        ):
+            mock_db.get_album.return_value = None
+            mock_db.get_artist_info.return_value = {}
+            mock_db.list_albums.return_value = ([], 1)
+            mock_db.get_watched_artist_ids.return_value = set()
+            client_cls.return_value.discover_new_releases.return_value = (room, "ROOM", None)
+            client_cls.return_value.get_album_full_info.return_value = dict(self.INFO)
+            client_cls.return_value.get_artist_info_only.return_value = dict(self.ARTIST)
+            server._do_poll()
+        mock_db.upsert_album.assert_called_once_with(
+            {
+                "store_adam_id": "A1",
+                "title": "T",
+                "artist": "A",
+                "url": "https://u",
+                "storefronts": ["jp"],
+                **self.METADATA,
+                "source": "discovered",
+            }
+        )
+        mock_db.upsert_artist.assert_called_once_with("MAIN", **self.ARTIST)
+
+
 class TestWatchlistPollFailures(ServerTestCase):
     """_do_watchlist_poll against a real temp DB when Apple Music lookups fail."""
 

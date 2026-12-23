@@ -91,6 +91,51 @@ def album_info_ok(info: dict) -> bool:
     return bool(info.get("title"))
 
 
+def album_metadata(info: dict) -> dict:
+    """The db.upsert_album() fields that come from a get_album_full_info() result.
+
+    An album is only marked ``info_fetched`` when the lookup succeeded, so a
+    failed one (e.g. a rejected token) is retried on the next poll.
+    """
+    return {
+        "release_date": info.get("release_date"),
+        "artwork_url": info.get("artwork_url"),
+        "track_count": info.get("track_count"),
+        "music_video_count": info.get("music_video_count"),
+        "genre": info.get("genre"),
+        "description": info.get("description"),
+        "artist_id": info.get("artist_id"),
+        "artist_url": info.get("artist_url"),
+        "artists_json": info.get("artists"),
+        "audio_formats": info.get("audio_formats"),
+        "upc": info.get("upc"),
+        "info_fetched": 1 if album_info_ok(info) else 0,
+    }
+
+
+def artist_album_record(release: dict, info: dict, artist_id: str, storefront: str, is_new: bool) -> dict:
+    """The db.upsert_album() record for one release found by fetching an artist's catalog.
+
+    ``release`` is an entry from get_artist_all_releases() and ``info`` its
+    get_album_full_info() result.
+    """
+    adam_id = release["storeAdamID"]
+    record = {
+        "store_adam_id": adam_id,
+        "url": release.get("url") or f"{_MUSIC_BASE}/{storefront}/album/{adam_id}",
+        "storefronts": release.get("storefronts", [storefront]),
+        **album_metadata(info),
+        "release_type": release.get("release_type"),
+        "source": "artist_fetch",
+    }
+    record["artist_id"] = record["artist_id"] or artist_id
+    if is_new:
+        # Titles are localised: keep the ones already stored for a known album.
+        record["title"] = release.get("title") or info.get("title") or "Unknown"
+        record["artist"] = release.get("artist") or info.get("artist")
+    return record
+
+
 _VIEW_MAP = {
     "full-albums": "main-albums",
     "compilation-albums": "compilation-albums",
