@@ -14,16 +14,10 @@ import client as apple_client
 import db
 import notifications
 import seeding
+from api_utility import _server
 from config import CONFIG_LOCK, format_local_time, load_config, save_config
 
 system_bp = Blueprint("system", __name__)
-
-
-def _server():
-    """Lazy import of the server module to avoid circular imports at load time."""
-    import server
-
-    return server
 
 
 # ---------------------------------------------------------------------------

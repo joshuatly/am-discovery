@@ -244,40 +244,28 @@ def api_musicbrainz_lookup(store_adam_id):
     title = row.get("title") or ""
     artist = row.get("artist") or ""
 
+    def found(method, releases):
+        result, artist_mbid = _mb_format_releases(releases)
+        return jsonify(
+            {"found": True, "method": method, "upc": upc, "releases": result, "artist_mbid": artist_mbid},
+        )
+
+    # Lucene: escape special chars and quote phrases
+    def phrase(s):
+        return '"' + s.replace('"', '\\"') + '"'
+
     try:
         # 1. Barcode lookup (most precise)
         if upc:
             releases = _mb_query(f"barcode:{upc}")
             if releases:
-                result_releases, artist_mbid = _mb_format_releases(releases)
-                return jsonify(
-                    {
-                        "found": True,
-                        "method": "barcode",
-                        "upc": upc,
-                        "releases": result_releases,
-                        "artist_mbid": artist_mbid,
-                    }
-                )
+                return found("barcode", releases)
 
         # 2. Title + artist search (fuzzy fallback)
         if title and artist:
-            # Lucene: escape special chars and quote phrases
-            def _q(s):
-                return '"' + s.replace('"', '\\"') + '"'
-
-            releases = _mb_query(f"release:{_q(title)} AND artist:{_q(artist)}")
+            releases = _mb_query(f"release:{phrase(title)} AND artist:{phrase(artist)}")
             if releases:
-                result_releases, artist_mbid = _mb_format_releases(releases)
-                return jsonify(
-                    {
-                        "found": True,
-                        "method": "title_artist",
-                        "upc": upc,
-                        "releases": result_releases,
-                        "artist_mbid": artist_mbid,
-                    }
-                )
+                return found("title_artist", releases)
 
         return jsonify({"found": False, "upc": upc})
     except Exception as e:
