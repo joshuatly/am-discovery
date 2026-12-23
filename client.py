@@ -147,6 +147,29 @@ _VIEW_MAP = {
 logger = logging.getLogger(__name__)
 
 
+def _artwork_url(attrs: dict, size: int) -> str | None:
+    """Artwork URL at ``size`` pixels; Apple sends a template ending in ``{w}x{h}bb.jpg``."""
+    url = attrs.get("artwork", {}).get("url")
+    return re.sub(r"\{w\}x\{h\}bb\.[a-z]+", f"{size}x{size}bb.jpg", url) if url else None
+
+
+def _first_genre(attrs: dict) -> str | None:
+    return (attrs.get("genreNames") or [None])[0]
+
+
+def _artist_details(attrs: dict, artwork_size: int = 200) -> dict:
+    """Catalog artist attributes, keyed by the matching db.upsert_artist() parameters."""
+    return {
+        "name": attrs.get("name"),
+        "artwork_url": _artwork_url(attrs, artwork_size),
+        "genre": _first_genre(attrs),
+        "born_or_formed": attrs.get("bornOrFormed"),
+        "origin": attrs.get("origin"),
+        "artist_bio": attrs.get("artistBio"),
+        "is_group": attrs.get("isGroup"),
+    }
+
+
 def _parse_track(item: dict) -> dict | None:
     """Normalize one catalog song / music-video into the source-agnostic track shape.
 
@@ -446,13 +469,8 @@ class AppleMusicClient(DiscoveryMixin):
         result["release_date"] = attrs.get("releaseDate")
         result["track_count"] = attrs.get("trackCount")
 
-        art_url = attrs.get("artwork", {}).get("url")
-        if art_url:
-            result["artwork_url"] = re.sub(r"\{w\}x\{h\}bb\.[a-z]+", "500x500bb.jpg", art_url)
-
-        genre_names = attrs.get("genreNames") or []
-        result["genre"] = genre_names[0] if genre_names else None
-
+        result["artwork_url"] = _artwork_url(attrs, 500)
+        result["genre"] = _first_genre(attrs)
         result["description"] = (attrs.get("editorialNotes") or {}).get("standard")
         result["upc"] = attrs.get("upc")
         result["record_label"] = attrs.get("recordLabel")
@@ -471,15 +489,13 @@ class AppleMusicClient(DiscoveryMixin):
         artists = []
         for a in artists_data:
             attrs = a.get("attributes") or {}
-            art_url = attrs.get("artwork", {}).get("url")
-            genre_names = attrs.get("genreNames") or []
             artists.append(
                 {
                     "id": a.get("id"),
                     "name": attrs.get("name"),
                     "url": attrs.get("url"),
-                    "artwork_url": re.sub(r"\{w\}x\{h\}bb\.[a-z]+", "200x200bb.jpg", art_url) if art_url else None,
-                    "genre": genre_names[0] if genre_names else None,
+                    "artwork_url": _artwork_url(attrs, 200),
+                    "genre": _first_genre(attrs),
                 },
             )
         result["artists"] = artists
@@ -512,78 +528,42 @@ class AppleMusicClient(DiscoveryMixin):
             return [], {}
 
         artist_item = (data.get("data") or [{}])[0]
-        artist_attrs = artist_item.get("attributes", {})
+        artist_info = _artist_details(artist_item.get("attributes", {}))
         views = artist_item.get("views") or {}
-
-        art_url = artist_attrs.get("artwork", {}).get("url", "")
-        artist_info = {
-            "name": artist_attrs.get("name"),
-            "artwork_url": re.sub(r"\{w\}x\{h\}bb\.[a-z]+", "200x200bb.jpg", art_url) if art_url else None,
-            "genre": (artist_attrs.get("genreNames") or [None])[0],
-            "born_or_formed": artist_attrs.get("bornOrFormed"),
-            "origin": artist_attrs.get("origin"),
-            "artist_bio": artist_attrs.get("artistBio"),
-            "is_group": artist_attrs.get("isGroup"),
-        }
 
         releases = []
         seen = set()
-
         for view_key, release_type in _VIEW_MAP.items():
-            view_data = views.get(view_key) or {}
-            items = view_data.get("data") or []
-            next_link = view_data.get("next")
-
-            for item in items:
-                adam_id = item.get("id")
-                attrs = item.get("attributes", {})
-                title_val = attrs.get("name")
-                artist_val = attrs.get("artistName")
-                item_url = attrs.get("url")
-                if adam_id and title_val and adam_id not in seen:
-                    seen.add(adam_id)
-                    releases.append(
-                        {
-                            "storeAdamID": adam_id,
-                            "title": title_val,
-                            "artist": artist_val,
-                            "url": item_url,
-                            "storefronts": [storefront],
-                            "release_type": release_type,
-                        },
-                    )
-
-            # Paginate this view independently
-            while next_link:
-                next_path = next_link.split("?")[0]
-                offset_m = re.search(r"offset=(\d+)", next_link)
-                page_params = {"limit": "100"}
-                if offset_m:
-                    page_params["offset"] = offset_m.group(1)
-                page_data = self._amp_api_get(next_path, page_params)
-                if not page_data:
-                    break
-                for item in page_data.get("data") or []:
+            page = views.get(view_key) or {}
+            while page:
+                for item in page.get("data") or []:
                     adam_id = item.get("id")
                     attrs = item.get("attributes", {})
-                    title_val = attrs.get("name")
-                    artist_val = attrs.get("artistName")
-                    item_url = attrs.get("url")
-                    if adam_id and title_val and adam_id not in seen:
+                    if adam_id and attrs.get("name") and adam_id not in seen:
                         seen.add(adam_id)
                         releases.append(
                             {
                                 "storeAdamID": adam_id,
-                                "title": title_val,
-                                "artist": artist_val,
-                                "url": item_url,
+                                "title": attrs["name"],
+                                "artist": attrs.get("artistName"),
+                                "url": attrs.get("url"),
                                 "storefronts": [storefront],
                                 "release_type": release_type,
                             },
                         )
-                next_link = page_data.get("next")
+                page = self._next_view_page(page.get("next"))
 
         return releases, artist_info
+
+    def _next_view_page(self, next_link: str | None) -> dict:
+        """Fetch the page an artist view's `next` link points to; {} after the last page."""
+        if not next_link:
+            return {}
+        params = {"limit": "100"}
+        offset = re.search(r"offset=(\d+)", next_link)
+        if offset:
+            params["offset"] = offset.group(1)
+        return self._amp_api_get(next_link.split("?")[0], params)
 
     def get_artist_info_only(self, artist_id: str, storefront: str) -> dict:
         """Fetch extended artist attributes without fetching releases."""
@@ -592,17 +572,7 @@ class AppleMusicClient(DiscoveryMixin):
         if not data:
             return {}
         artist_item = (data.get("data") or [{}])[0]
-        artist_attrs = artist_item.get("attributes", {})
-        art_url = artist_attrs.get("artwork", {}).get("url", "")
-        return {
-            "name": artist_attrs.get("name"),
-            "artwork_url": re.sub(r"\{w\}x\{h\}bb\.[a-z]+", "200x200bb.jpg", art_url) if art_url else None,
-            "genre": (artist_attrs.get("genreNames") or [None])[0],
-            "born_or_formed": artist_attrs.get("bornOrFormed"),
-            "origin": artist_attrs.get("origin"),
-            "artist_bio": artist_attrs.get("artistBio"),
-            "is_group": artist_attrs.get("isGroup"),
-        }
+        return _artist_details(artist_item.get("attributes", {}))
 
     def _view_items(self, path: str, view: str, params: dict, limit: int) -> list:
         """Fetch a catalog entity's `views[<view>].data` block, limited."""
@@ -619,22 +589,8 @@ class AppleMusicClient(DiscoveryMixin):
         )
         out = []
         for it in items:
-            a = it.get("attributes", {})
-            art = a.get("artwork", {}).get("url", "")
-            g = a.get("genreNames") or []
-            out.append(
-                {
-                    "id": it.get("id"),
-                    "name": a.get("name"),
-                    "url": a.get("url"),
-                    "artwork_url": re.sub(r"\{w\}x\{h\}bb\.[a-z]+", "300x300bb.jpg", art) if art else None,
-                    "genre": g[0] if g else None,
-                    "born_or_formed": a.get("bornOrFormed"),
-                    "origin": a.get("origin"),
-                    "artist_bio": a.get("artistBio"),
-                    "is_group": a.get("isGroup"),
-                }
-            )
+            attrs = it.get("attributes", {})
+            out.append({"id": it.get("id"), "url": attrs.get("url"), **_artist_details(attrs, artwork_size=300)})
         return out
 
     def get_you_might_also_like(self, album_id: str, storefront: str = "us", limit: int = 10) -> list:
@@ -648,7 +604,6 @@ class AppleMusicClient(DiscoveryMixin):
         out = []
         for it in items:
             a = it.get("attributes", {})
-            art = a.get("artwork", {}).get("url", "")
             rel = it.get("relationships", {}).get("artists", {}).get("data") or []
             artists = [
                 {
@@ -666,7 +621,7 @@ class AppleMusicClient(DiscoveryMixin):
                     "title": a.get("name"),
                     "artist": a.get("artistName"),
                     "artists": artists,
-                    "artwork_url": re.sub(r"\{w\}x\{h\}bb\.[a-z]+", "500x500bb.jpg", art) if art else None,
+                    "artwork_url": _artwork_url(a, 500),
                     "release_date": a.get("releaseDate"),
                     "url": a.get("url"),
                     "storefronts": [storefront],
@@ -687,22 +642,7 @@ class AppleMusicClient(DiscoveryMixin):
         artists = []
         for item in data.get("results", {}).get("artists", {}).get("data") or []:
             attrs = item.get("attributes", {})
-            art_url = attrs.get("artwork", {}).get("url", "")
-            artwork_url = re.sub(r"\{w\}x\{h\}bb\.[a-z]+", "200x200bb.jpg", art_url) if art_url else None
-            genre_names = attrs.get("genreNames") or []
-            artists.append(
-                {
-                    "id": item.get("id"),
-                    "name": attrs.get("name"),
-                    "url": attrs.get("url"),
-                    "artwork_url": artwork_url,
-                    "genre": genre_names[0] if genre_names else None,
-                    "born_or_formed": attrs.get("bornOrFormed"),
-                    "origin": attrs.get("origin"),
-                    "artist_bio": attrs.get("artistBio"),
-                    "is_group": attrs.get("isGroup"),
-                },
-            )
+            artists.append({"id": item.get("id"), "url": attrs.get("url"), **_artist_details(attrs)})
         return artists
 
     def check_storefront_availability(self, adam_id: str, storefronts: list) -> dict:

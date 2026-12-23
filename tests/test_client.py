@@ -1111,6 +1111,156 @@ class TestCheckStorefrontAvailability(unittest.TestCase):
         self.assertEqual(result["unavailable"], [])
 
 
+class TestArtistViewPagination(unittest.TestCase):
+    def setUp(self):
+        self.client = _make_client()
+
+    @staticmethod
+    def _album(adam_id, name="Album"):
+        return {"id": adam_id, "attributes": {"name": name, "artistName": "Artist", "url": f"https://u/{adam_id}"}}
+
+    def test_follows_each_views_next_link(self):
+        """Every view is paged on its own; duplicates and untitled items are dropped."""
+        first = {
+            "data": [
+                {
+                    "attributes": {"name": "Artist"},
+                    "views": {
+                        "full-albums": {"data": [self._album("1")], "next": "/v1/x/view/full-albums?offset=100&l=en"},
+                        "singles": {"data": [self._album("4")], "next": "/v1/x/view/singles"},
+                    },
+                }
+            ]
+        }
+        pages = [
+            first,
+            {"data": [self._album("2"), self._album("1")], "next": "/v1/x/view/full-albums?offset=200"},
+            {"data": [self._album("3"), self._album("5", name=None)]},
+            {},  # a failed page ends that view only
+        ]
+        with patch.object(self.client, "_amp_api_get", side_effect=pages) as get:
+            releases, _ = self.client.get_artist_all_releases(_ARTIST_URL, "jp")
+        self.assertEqual(
+            [(r["storeAdamID"], r["release_type"]) for r in releases],
+            [("1", "main-albums"), ("2", "main-albums"), ("3", "main-albums"), ("4", "singles-eps")],
+        )
+        self.assertEqual(
+            releases[1],
+            {
+                "storeAdamID": "2",
+                "title": "Album",
+                "artist": "Artist",
+                "url": "https://u/2",
+                "storefronts": ["jp"],
+                "release_type": "main-albums",
+            },
+        )
+        self.assertEqual(
+            [c.args for c in get.call_args_list[1:]],
+            [
+                ("/v1/x/view/full-albums", {"limit": "100", "offset": "100"}),
+                ("/v1/x/view/full-albums", {"limit": "100", "offset": "200"}),
+                ("/v1/x/view/singles", {"limit": "100"}),
+            ],
+        )
+
+
+# ---------------------------------------------------------------------------
+# get_similar_artists / get_you_might_also_like
+# ---------------------------------------------------------------------------
+
+
+class TestCatalogViews(unittest.TestCase):
+    def setUp(self):
+        self.client = _make_client()
+
+    def _view(self, name, items):
+        return {"data": [{"views": {name: {"data": items}}}]}
+
+    def test_similar_artists(self):
+        items = [
+            {
+                "id": "9",
+                "attributes": {
+                    "name": "Similar",
+                    "url": "https://a/9",
+                    "artwork": {"url": "https://img/{w}x{h}bb.webp"},
+                    "genreNames": ["J-Pop", "Music"],
+                    "bornOrFormed": "2015",
+                    "origin": "Tokyo",
+                    "artistBio": "Bio",
+                    "isGroup": True,
+                },
+            },
+            {"id": "10", "attributes": {"name": "Bare"}},
+            {"id": "11", "attributes": {"name": "Over the limit"}},
+        ]
+        with patch.object(self.client, "_amp_api_get", return_value=self._view("similar-artists", items)) as get:
+            result = self.client.get_similar_artists("1", storefront="jp", limit=2)
+        self.assertEqual(get.call_args.args[0], "/v1/catalog/jp/artists/1")
+        details = {
+            "genre": "J-Pop",
+            "born_or_formed": "2015",
+            "origin": "Tokyo",
+            "artist_bio": "Bio",
+            "is_group": True,
+        }
+        self.assertEqual(
+            result,
+            [
+                {
+                    "id": "9",
+                    "name": "Similar",
+                    "url": "https://a/9",
+                    "artwork_url": "https://img/300x300bb.jpg",
+                    **details,
+                },
+                {"id": "10", "name": "Bare", "url": None, "artwork_url": None, **dict.fromkeys(details)},
+            ],
+        )
+
+    def test_you_might_also_like(self):
+        items = [
+            {
+                "id": "5",
+                "attributes": {
+                    "name": "Album",
+                    "artistName": "A & B",
+                    "releaseDate": "2024-01-01",
+                    "url": "https://al/5",
+                    "artwork": {"url": "https://img/{w}x{h}bb.jpg"},
+                },
+                "relationships": {
+                    "artists": {"data": [{"id": "1", "attributes": {"name": "A", "url": "https://a/1"}}, {"id": "2"}]}
+                },
+            },
+            {"id": "6", "attributes": {"name": "No relationship", "artistName": "Solo"}},
+        ]
+        with patch.object(self.client, "_amp_api_get", return_value=self._view("you-might-also-like", items)):
+            first, second = self.client.get_you_might_also_like("1", storefront="us")
+        self.assertEqual(
+            first,
+            {
+                "store_adam_id": "5",
+                "title": "Album",
+                "artist": "A & B",
+                "artists": [{"id": "1", "name": "A", "url": "https://a/1"}, {"id": "2", "name": None, "url": None}],
+                "artwork_url": "https://img/500x500bb.jpg",
+                "release_date": "2024-01-01",
+                "url": "https://al/5",
+                "storefronts": ["us"],
+                "watched": False,
+            },
+        )
+        self.assertEqual(second["artists"], [{"name": "Solo", "url": None}])
+        self.assertIsNone(second["artwork_url"])
+
+    def test_failed_request_gives_an_empty_list(self):
+        with patch.object(self.client, "_amp_api_get", return_value={}):
+            self.assertEqual(self.client.get_similar_artists("1"), [])
+            self.assertEqual(self.client.get_you_might_also_like("1"), [])
+
+
 # ---------------------------------------------------------------------------
 # get_artist_info_only
 # ---------------------------------------------------------------------------
