@@ -20,24 +20,10 @@ function modalMessage(text) {
   $("modal-body").appendChild(msg);
 }
 
-// Opens the album detail modal. Resolves to the album shown, or null when the
-// load failed or was superseded. Normally reached via the #/album/<id> route
-// (see app.js) rather than called directly.
-async function openModal(storeAdamId) {
-  const seq = ++_modalSeq;
-  const stale = () => seq !== _modalSeq;
-  const overlay = $("modal-overlay");
-  const body = $("modal-body");
-  overlay.style.display = "flex";
-  body.innerHTML = `<div style="padding:32px;text-align:center;color:var(--text-dim)">Loading…</div>`;
-
-  // A deep link can open the modal before the storefront config has loaded;
-  // wait for it so the lookups use the configured storefronts, not "us".
-  if (state.configReady) {
-    try { await state.configReady; } catch {}
-    if (stale()) return null;
-  }
-
+// Fetches everything the modal shows: the album (DB row, topped up from a live
+// lookup) and the storefronts to compare its tracklist with. Resolves to null when
+// that failed (the modal then says so) or `stale()` says the modal has moved on.
+async function loadModalAlbum(storeAdamId, stale) {
   let album;
   // Live comparisons against the primary (metadata storefront) lookup, in
   // display order: the watched artist's preferred storefront, then +HOME.
@@ -147,11 +133,197 @@ async function openModal(storeAdamId) {
     modalMessage("Failed to load");
     return null;
   }
-  if (stale()) return null;
+  return { album, info, comparisons, preferredSf, getLookup };
+}
+
+// Opens the album detail modal. Resolves to the album shown, or null when the
+// load failed or was superseded. Normally reached via the #/album/<id> route
+// (see app.js) rather than called directly.
+async function openModal(storeAdamId) {
+  const seq = ++_modalSeq;
+  const stale = () => seq !== _modalSeq;
+  const overlay = $("modal-overlay");
+  const body = $("modal-body");
+  overlay.style.display = "flex";
+  body.innerHTML = `<div style="padding:32px;text-align:center;color:var(--text-dim)">Loading…</div>`;
+
+  // A deep link can open the modal before the storefront config has loaded;
+  // wait for it so the lookups use the configured storefronts, not "us".
+  if (state.configReady) {
+    try { await state.configReady; } catch {}
+    if (stale()) return null;
+  }
+
+  const loaded = await loadModalAlbum(storeAdamId, stale);
+  if (!loaded || stale()) return null;
+  const { album, comparisons, preferredSf, getLookup } = loaded;
+  let info = loaded.info;
 
   body.innerHTML = "";
+  body.appendChild(buildModalHeader(album, comparisons, preferredSf));
 
-  // Modal header: thumbnail + title/artist info side-by-side
+  const details = el("div", "modal-details");
+
+  // Compute diff early so the banner can appear before the tags. Each
+  // comparison storefront is diffed against the primary (metadata) tracklist;
+  // storefronts with identical tracklists are grouped and shown once.
+  let tracks = album.tracks || [];
+  const primarySf = album._metaSf || null;
+  const diffGroups = primarySf ? groupTracklistComparisons(tracks, comparisons) : [];
+  const hasDiff = diffGroups.length > 0;
+
+  if (hasDiff) details.appendChild(buildTracklistDiffBanner(primarySf, diffGroups, preferredSf));
+
+  // Tags
+  const tags = el("div", "modal-tags");
+  if (album.release_date) {
+    const t = el("span", `modal-tag${isFutureDate(album.release_date) ? " future" : ""}`, `📅 ${formatDate(album.release_date)}`);
+    tags.appendChild(t);
+  }
+  if (album.track_count) {
+    tags.appendChild(el("span", "modal-tag", `🎵 ${trackCountText(album)} tracks`));
+  }
+  if (album.genre) {
+    const t = el("span", "modal-tag", album.genre);
+    tags.appendChild(t);
+  }
+  if (album.release_type) {
+    const TYPE_LABELS = {
+      "main-albums":        "Album",
+      "compilation-albums": "Compilation",
+      "live-albums":        "Live Album",
+      "singles-eps":        "Single / EP",
+    };
+    const t = el("span", `modal-tag rt-modal rt-${album.release_type}`, TYPE_LABELS[album.release_type] || album.release_type);
+    tags.appendChild(t);
+  }
+  if (album.storefronts?.length) {
+    tags.appendChild(sfChips(album.storefronts, preferredSf));
+  }
+  details.appendChild(tags);
+
+  const badges = formatBadges(album.audio_formats);
+  if (badges) details.appendChild(badges);
+
+  if (album.description) {
+    const descEl = el("p", "modal-desc");
+    descEl.innerHTML = sanitizeHtml(album.description);
+    const expandBtn = el("button", "modal-desc-expand", "Show more");
+    expandBtn.style.display = "none";
+    expandBtn.addEventListener("click", () => {
+      const expanded = descEl.classList.toggle("expanded");
+      expandBtn.textContent = expanded ? "Show less" : "Show more";
+    });
+    details.appendChild(descEl);
+    details.appendChild(expandBtn);
+    // Once laid out, offer to expand only if the text overflows its 3 lines
+    requestAnimationFrame(() => {
+      if (descEl.scrollHeight > descEl.clientHeight + 2) expandBtn.style.display = "";
+    });
+  }
+
+  details.appendChild(buildModalActions(album, preferredSf));
+
+  // Release Info — collapsible (persistent preference), one chip per storefront.
+  // Defaults to the user's metadata storefront; storefronts already fetched
+  // switch instantly, others are fetched once through the shared cache.
+  const knownLookups = new Map();
+  if (info) knownLookups.set(album._metaSf, info);
+  comparisons.forEach(c => knownLookups.set(c.sf, c.data));
+  const infoSfs = [album._metaSf, preferredSf, ...knownLookups.keys(), ...(album.storefronts || [])];
+  const releaseInfo = buildReleaseInfoSection({
+    album,
+    storefronts: [...new Set(infoSfs.filter(Boolean).map(s => s.toLowerCase()))],
+    known: knownLookups,
+    selected: info?.title ? album._metaSf : null,
+    getLookup,
+    preferredSf,
+  });
+  details.appendChild(releaseInfo.el);
+
+  // Tracklist with per-track "Show info" (track dates, ISRCs, lyrics, …).
+  // Built from the lookup response(s) already fetched above; only when no
+  // lookup ran at all (metadata source Off, or it failed) does the button
+  // fetch — once. The toggle is per album: every modal opens collapsed.
+  const trackSection = el("div", "track-section");
+  details.appendChild(trackSection);
+  const infoBtn = el("button", "btn-track-info");
+  infoBtn.type = "button";
+  infoBtn.title = "Track dates, ISRCs, lyrics, composers";
+  let showInfo = false;
+
+  const renderTrackSection = () => {
+    trackSection.innerHTML = "";
+    infoBtn.disabled = false;
+    const meta = mergeNonNull(album, info);
+    if (tracks.length) {
+      const tl = buildTracklist(tracks, {
+        compareLists: hasDiff ? diffGroups.map(g => g.data.tracks) : null,
+        diffClass: "track-differs",
+        diffColor: hasDiff ? sfColor(primarySf) : null,
+        headerSf: hasDiff ? primarySf : null,
+        preferredSf,
+        albumDate: meta.release_date,
+        albumArtist: meta.artist,
+      });
+      tl.querySelector(".tracklist-header").appendChild(infoBtn);
+      trackSection.appendChild(tl);
+      diffGroups.forEach(g => {
+        trackSection.appendChild(buildTracklist(g.data.tracks, {
+          compareTracks: tracks,
+          diffClass: "track-differs",
+          diffColor: sfColor(g.sfs[0]),
+          headerSf: g.sfs,
+          headerClass: "tracklist-header-compare",
+          preferredSf,
+          albumDate: g.data.release_date || meta.release_date,
+          albumArtist: g.data.artist || meta.artist,
+        }));
+      });
+      setTrackInfoVisible(trackSection, infoBtn, showInfo);
+      infoBtn.onclick = () => {
+        showInfo = !showInfo;
+        setTrackInfoVisible(trackSection, infoBtn, showInfo);
+      };
+    } else if (info) {
+      // A lookup ran but returned no tracks — don't offer to repeat it.
+      trackSection.appendChild(el("p", "tracklist-empty", "No tracklist available from this storefront."));
+    } else {
+      const tl = el("div", "tracklist");
+      const head = el("div", "tracklist-header");
+      head.appendChild(el("span", "tracklist-header-label", "Tracklist"));
+      head.appendChild(infoBtn);
+      tl.appendChild(head);
+      trackSection.appendChild(tl);
+      setTrackInfoVisible(trackSection, infoBtn, false);
+      infoBtn.onclick = async () => {
+        infoBtn.disabled = true;
+        infoBtn.textContent = "Loading…";
+        const sf = state.homeStorefront || "us";
+        try {
+          info = await getLookup(sf);
+          tracks = info.tracks || [];
+          album._metaSf = sf;
+          showInfo = true;
+          renderTrackSection();
+          knownLookups.set(sf, info);
+          releaseInfo.select(sf);
+        } catch {
+          infoBtn.disabled = false;
+          infoBtn.textContent = "ⓘ Retry";
+        }
+      };
+    }
+  };
+  renderTrackSection();
+
+  details.appendChild(buildSuggestions(album));
+  body.appendChild(details);
+  return album;
+}
+
+// Modal header: thumbnail + title/artist info side-by-side
+function buildModalHeader(album, comparisons, preferredSf) {
   const header = el("div", "modal-header");
   const thumb = artworkEl(album.artwork_url, "modal-artwork-thumb");
   if (album.artwork_url) {
@@ -211,68 +383,12 @@ async function openModal(storeAdamId) {
   }
 
   header.appendChild(headerInfo);
-  body.appendChild(header);
+  return header;
+}
 
-  const details = el("div", "modal-details");
-
-  // Compute diff early so the banner can appear before the tags. Each
-  // comparison storefront is diffed against the primary (metadata) tracklist;
-  // storefronts with identical tracklists are grouped and shown once.
-  let tracks = album.tracks || [];
-  const primarySf = album._metaSf || null;
-  const diffGroups = primarySf ? groupTracklistComparisons(tracks, comparisons) : [];
-  const hasDiff = diffGroups.length > 0;
-
-  if (hasDiff) details.appendChild(buildTracklistDiffBanner(primarySf, diffGroups, preferredSf));
-
-  // Tags
-  const tags = el("div", "modal-tags");
-  if (album.release_date) {
-    const t = el("span", `modal-tag${isFutureDate(album.release_date) ? " future" : ""}`, `📅 ${formatDate(album.release_date)}`);
-    tags.appendChild(t);
-  }
-  if (album.track_count) {
-    tags.appendChild(el("span", "modal-tag", `🎵 ${trackCountText(album)} tracks`));
-  }
-  if (album.genre) {
-    const t = el("span", "modal-tag", album.genre);
-    tags.appendChild(t);
-  }
-  if (album.release_type) {
-    const TYPE_LABELS = {
-      "main-albums":        "Album",
-      "compilation-albums": "Compilation",
-      "live-albums":        "Live Album",
-      "singles-eps":        "Single / EP",
-    };
-    const t = el("span", `modal-tag rt-modal rt-${album.release_type}`, TYPE_LABELS[album.release_type] || album.release_type);
-    tags.appendChild(t);
-  }
-  if (album.storefronts?.length) {
-    tags.appendChild(sfChips(album.storefronts, preferredSf));
-  }
-  details.appendChild(tags);
-
-  const badges = formatBadges(album.audio_formats);
-  if (badges) details.appendChild(badges);
-
-  let descExpandBtn = null;
-  let descEl = null;
-  if (album.description) {
-    descEl = el("p", "modal-desc");
-    descEl.innerHTML = sanitizeHtml(album.description);
-    const expandBtn = el("button", "modal-desc-expand", "Show more");
-    expandBtn.style.display = "none";
-    expandBtn.addEventListener("click", () => {
-      const expanded = descEl.classList.toggle("expanded");
-      expandBtn.textContent = expanded ? "Show less" : "Show more";
-    });
-    details.appendChild(descEl);
-    details.appendChild(expandBtn);
-    descExpandBtn = expandBtn;
-  }
-
-  // Actions
+// Apple Music link, Check Storefronts, and the CLI Scheduler / MusicBrainz /
+// Harmony rows.
+function buildModalActions(album, preferredSf) {
   const actions = el("div", "modal-actions");
 
   const amLink = el("a", "btn-primary");
@@ -463,103 +579,12 @@ async function openModal(storeAdamId) {
   harmonySection.appendChild(harmonyBtns);
   actions.appendChild(harmonySection);
 
-  details.appendChild(actions);
+  return actions;
+}
 
-  // Release Info — collapsible (persistent preference), one chip per storefront.
-  // Defaults to the user's metadata storefront; storefronts already fetched
-  // switch instantly, others are fetched once through the shared cache.
-  const knownLookups = new Map();
-  if (info) knownLookups.set(album._metaSf, info);
-  comparisons.forEach(c => knownLookups.set(c.sf, c.data));
-  const infoSfs = [album._metaSf, preferredSf, ...knownLookups.keys(), ...(album.storefronts || [])];
-  const releaseInfo = buildReleaseInfoSection({
-    album,
-    storefronts: [...new Set(infoSfs.filter(Boolean).map(s => s.toLowerCase()))],
-    known: knownLookups,
-    selected: info?.title ? album._metaSf : null,
-    getLookup,
-    preferredSf,
-  });
-  details.appendChild(releaseInfo.el);
-
-  // Tracklist with per-track "Show info" (track dates, ISRCs, lyrics, …).
-  // Built from the lookup response(s) already fetched above; only when no
-  // lookup ran at all (metadata source Off, or it failed) does the button
-  // fetch — once. The toggle is per album: every modal opens collapsed.
-  const trackSection = el("div", "track-section");
-  details.appendChild(trackSection);
-  const infoBtn = el("button", "btn-track-info");
-  infoBtn.type = "button";
-  infoBtn.title = "Track dates, ISRCs, lyrics, composers";
-  let showInfo = false;
-
-  const renderTrackSection = () => {
-    trackSection.innerHTML = "";
-    infoBtn.disabled = false;
-    const meta = mergeNonNull(album, info);
-    if (tracks.length) {
-      const tl = buildTracklist(tracks, {
-        compareLists: hasDiff ? diffGroups.map(g => g.data.tracks) : null,
-        diffClass: "track-differs",
-        diffColor: hasDiff ? sfColor(primarySf) : null,
-        headerSf: hasDiff ? primarySf : null,
-        preferredSf,
-        albumDate: meta.release_date,
-        albumArtist: meta.artist,
-      });
-      tl.querySelector(".tracklist-header").appendChild(infoBtn);
-      trackSection.appendChild(tl);
-      diffGroups.forEach(g => {
-        trackSection.appendChild(buildTracklist(g.data.tracks, {
-          compareTracks: tracks,
-          diffClass: "track-differs",
-          diffColor: sfColor(g.sfs[0]),
-          headerSf: g.sfs,
-          headerClass: "tracklist-header-compare",
-          preferredSf,
-          albumDate: g.data.release_date || meta.release_date,
-          albumArtist: g.data.artist || meta.artist,
-        }));
-      });
-      setTrackInfoVisible(trackSection, infoBtn, showInfo);
-      infoBtn.onclick = () => {
-        showInfo = !showInfo;
-        setTrackInfoVisible(trackSection, infoBtn, showInfo);
-      };
-    } else if (info) {
-      // A lookup ran but returned no tracks — don't offer to repeat it.
-      trackSection.appendChild(el("p", "tracklist-empty", "No tracklist available from this storefront."));
-    } else {
-      const tl = el("div", "tracklist");
-      const head = el("div", "tracklist-header");
-      head.appendChild(el("span", "tracklist-header-label", "Tracklist"));
-      head.appendChild(infoBtn);
-      tl.appendChild(head);
-      trackSection.appendChild(tl);
-      setTrackInfoVisible(trackSection, infoBtn, false);
-      infoBtn.onclick = async () => {
-        infoBtn.disabled = true;
-        infoBtn.textContent = "Loading…";
-        const sf = state.homeStorefront || "us";
-        try {
-          info = await getLookup(sf);
-          tracks = info.tracks || [];
-          album._metaSf = sf;
-          showInfo = true;
-          renderTrackSection();
-          knownLookups.set(sf, info);
-          releaseInfo.select(sf);
-        } catch {
-          infoBtn.disabled = false;
-          infoBtn.textContent = "ⓘ Retry";
-        }
-      };
-    }
-  };
-  renderTrackSection();
-
-  // Discover Similar — ✨ button + "You Might Also Like" grid, rendered at the
-  // bottom of the modal (after the tracklist section).
+// Discover Similar — ✨ button + "You Might Also Like" grid, shown at the bottom
+// of the modal.
+function buildSuggestions(album) {
   const discoverSection = el("div", "discover-results-section");
   const discoverHeading = el("div", "discover-similar-heading");
   const discoverH = el("h3", "", "You Might Also Like");
@@ -570,7 +595,6 @@ async function openModal(storeAdamId) {
   discoverSection.appendChild(discoverHeading);
   const discoverBody = el("div", "discover-similar-body");
   discoverSection.appendChild(discoverBody);
-  details.appendChild(discoverSection);
 
   discoverBtn.addEventListener("click", async () => {
     discoverBtn.disabled = true;
@@ -599,18 +623,7 @@ async function openModal(storeAdamId) {
     }
   });
 
-  body.appendChild(details);
-
-  // Show the expand button only if the description actually overflows 3 lines
-  if (descExpandBtn && descEl) {
-    requestAnimationFrame(() => {
-      if (descEl.scrollHeight > descEl.clientHeight + 2) {
-        descExpandBtn.style.display = "";
-      }
-    });
-  }
-
-  return album;
+  return discoverSection;
 }
 
 // The MusicBrainz route reads barcode/title/artist from the DB row. Albums
