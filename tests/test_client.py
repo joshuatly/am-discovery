@@ -934,6 +934,73 @@ class TestGetRoomNewReleases(_ConfigIsolatedMixin, unittest.TestCase):
         self.assertEqual(releases[0]["title"], "Test Album")
 
 
+class TestRoomPageShapes(_ConfigIsolatedMixin, unittest.TestCase):
+    """The page's embedded JSON and its album tiles both come in several shapes."""
+
+    LINK_TILE = {
+        "titleLinks": [{"title": "Linked"}],
+        "subtitleLinks": [{"title": "Artist"}],
+        "contentDescriptor": {"url": "https://a/album/x/777", "identifiers": {"storeAdamID": "777"}},
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.client = _make_client()
+
+    def _read(self, payload):
+        """Return (get_room_new_releases, discover_room_url) results for one page payload."""
+        page = ROOM_HTML_TEMPLATE.format(payload=json.dumps(payload))
+        with patch.object(self.client, "_web_get", return_value=page):
+            return self.client.get_room_new_releases("https://x", "us"), self.client.discover_room_url("us")
+
+    def test_both_payload_shapes_are_read_the_same(self):
+        sections = [
+            {
+                "header": {"item": {"titleLink": {"title": "New Releases", "url": "/us/room/1"}}},
+                "items": [self.LINK_TILE],
+            }
+        ]
+        as_dict = {"data": [{"data": {"sections": sections}}]}
+        release = {
+            "storeAdamID": "777",
+            "title": "Linked",
+            "artist": "Artist",
+            "url": "https://a/album/x/777",
+            "storefronts": ["us"],
+        }
+        for payload in (as_dict, [{"data": as_dict}]):
+            with self.subTest(payload=type(payload).__name__):
+                self.assertEqual(self._read(payload), ([release], "https://music.apple.com/us/room/1"))
+
+    def test_unexpected_payloads_give_nothing(self):
+        for payload in ([], [{}], {}, {"data": []}, {"data": [{"data": {}}]}, "text", None):
+            with self.subTest(payload=payload):
+                self.assertEqual(self._read(payload), ([], None))
+
+    def test_tile_shapes(self):
+        tiles = [
+            {"item": self.LINK_TILE},
+            # no ID given: taken from the URL, else from the tile's own id
+            {"attributes": {"name": "Named", "url": "https://a/album/888?l=ja"}},
+            {"attributes": {"title": "From id", "url": "https://a/album/none"}, "id": "row - 999"},
+            # skipped: empty, no title, no URL, no ID
+            {"item": {}},
+            {"contentDescriptor": {"url": "https://a/album/1"}},
+            {"titleLinks": [{"title": "No URL"}]},
+            {"attributes": {"title": "No ID", "url": "https://a/album/none"}},
+        ]
+        sections = [
+            {"header": "Something else", "items": [self.LINK_TILE]},
+            {"header": "New Releases", "items": tiles},
+            {"header": "New Releases again", "items": [self.LINK_TILE]},  # only the first match is read
+        ]
+        releases, _ = self._read([{"data": {"data": [{"data": {"sections": sections}}]}}])
+        self.assertEqual(
+            [(r["storeAdamID"], r["title"], r["artist"]) for r in releases],
+            [("777", "Linked", "Artist"), ("888", "Named", None), ("999", "From id", None)],
+        )
+
+
 # ---------------------------------------------------------------------------
 # get_artist_all_releases
 # ---------------------------------------------------------------------------

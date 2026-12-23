@@ -8,7 +8,6 @@ called as `AppleMusicClient` methods.
 import json
 import logging
 import re
-import traceback
 
 from storefronts import discovery_names_for, locale_for, room_title_matchers
 
@@ -43,6 +42,54 @@ def _section_title(sec: dict) -> tuple[str, str | None]:
     return text, room_url
 
 
+def _page_sections(html: str) -> list[dict] | None:
+    """Return the sections in the JSON a music.apple.com page embeds, or None if unreadable.
+
+    The JSON is either ``{"data": [page]}`` or that same object wrapped in a list.
+    """
+    match = re.search(r'<script type="application/json" id="serialized-server-data">(.*?)</script>', html)
+    if not match:
+        return None
+    data = json.loads(match.group(1))
+    try:
+        if isinstance(data, list):
+            data = data[0]["data"]
+        return data["data"][0]["data"].get("sections", [])
+    except Exception as e:
+        logger.warning("Error extracting page sections: %s %s", type(e), e, exc_info=True)
+        return None
+
+
+def _parse_page_item(item: dict, storefront: str) -> dict | None:
+    """One album tile of a room page as a release dict; None if it lacks a title, URL or ID."""
+    item = item.get("item", item)
+    if not item:
+        return None
+
+    adam_id = None
+    if "attributes" in item:
+        attrs = item["attributes"]
+        title = attrs.get("title") or attrs.get("name")
+        artist = attrs.get("artistName")
+        url = attrs.get("url")
+    else:
+        title = item["titleLinks"][0].get("title") if item.get("titleLinks") else None
+        artist = item["subtitleLinks"][0].get("title") if item.get("subtitleLinks") else None
+        desc = item.get("contentDescriptor", {})
+        url = desc.get("url")
+        adam_id = desc.get("identifiers", {}).get("storeAdamID")
+
+    if not adam_id and url:
+        id_in_url = re.search(r"/(\d+)(?:\?.*)?$", url)
+        adam_id = id_in_url.group(1) if id_in_url else item.get("id")
+        if adam_id and "-" in str(adam_id):
+            adam_id = str(adam_id).split("-")[-1].strip()
+
+    if not (title and url and adam_id):
+        return None
+    return {"storeAdamID": adam_id, "title": title, "artist": artist, "url": url, "storefronts": [storefront]}
+
+
 def _title_matches(text: str, matchers: list[str]) -> bool:
     lowered = text.lower()
     return any(m in lowered for m in matchers)
@@ -60,25 +107,8 @@ class DiscoveryMixin:
         if not html:
             return None
 
-        match = re.search(
-            r'<script type="application/json" id="serialized-server-data">(.*?)</script>',
-            html,
-        )
-        if not match:
-            return None
-        data = json.loads(match.group(1))
-
-        try:
-            if isinstance(data, dict) and "data" in data:
-                content = data["data"][0]["data"]
-                sections = content.get("sections", [])
-            elif isinstance(data, list):
-                content = data[0]["data"]["data"][0]["data"]
-                sections = content.get("sections", [])
-            else:
-                sections = []
-        except Exception as e:
-            logger.warning("Error extracting sections for room discovery: %s %s", type(e), e)
+        sections = _page_sections(html)
+        if sections is None:
             return None
 
         matchers = room_title_matchers(storefront)
@@ -151,29 +181,24 @@ class DiscoveryMixin:
         resources = data.get("resources") or {}
         elements = resources.get("editorial-elements") or {}
 
-        for res_id, res in elements.items():
-            attrs = (res or {}).get("attributes") or {}
-            name = attrs.get("name") or ""
-            if name and name.lower() in names:
-                room_id = str(attrs.get("contentId") or res_id)
-                last_modified = attrs.get("lastModifiedDate")
-                logger.info(
-                    "[%s] Discovered new release room via API (name match): %s (last_modified=%s)",
-                    storefront.upper(),
-                    room_id,
-                    last_modified,
-                )
-                return room_id, last_modified
+        def has_known_name(attrs):
+            name = attrs.get("name")
+            return bool(name) and name.lower() in names
 
-        for res_id, res in elements.items():
-            attrs = (res or {}).get("attributes") or {}
-            resource_types = attrs.get("resourceTypes") or []
-            if attrs.get("emphasize") is True and "albums" in resource_types:
+        def is_featured_albums_row(attrs):
+            return attrs.get("emphasize") is True and "albums" in (attrs.get("resourceTypes") or [])
+
+        for how, is_match in (("name match", has_known_name), ("emphasize fallback", is_featured_albums_row)):
+            for res_id, res in elements.items():
+                attrs = (res or {}).get("attributes") or {}
+                if not is_match(attrs):
+                    continue
                 room_id = str(attrs.get("contentId") or res_id)
                 last_modified = attrs.get("lastModifiedDate")
                 logger.info(
-                    "[%s] Discovered new release room via API (emphasize fallback): %s (last_modified=%s)",
+                    "[%s] Discovered new release room via API (%s): %s (last_modified=%s)",
                     storefront.upper(),
+                    how,
                     room_id,
                     last_modified,
                 )
@@ -288,84 +313,16 @@ class DiscoveryMixin:
         return self.get_room_new_releases(room_url, storefront), fallback_id, None
 
     def get_room_new_releases(self, url, storefront):
+        """Read the album tiles of a room page's first New Releases section."""
         html = self._web_get(url)
         if not html:
             return []
 
-        match = re.search(
-            r'<script type="application/json" id="serialized-server-data">(.*?)</script>',
-            html,
-        )
-        if not match:
-            return []
-        data = json.loads(match.group(1))
-
-        content = None
-        try:
-            if isinstance(data, dict) and "data" in data:
-                content = data["data"][0]["data"]
-                sections = content.get("sections", [])
-            elif isinstance(data, list):
-                content = data[0]["data"]["data"][0]["data"]
-                sections = content.get("sections", [])
-            else:
-                sections = []
-        except Exception as e:
-            logger.warning("Error extracting sections: %s %s", type(e), e)
-            traceback.print_exc()
-            return []
-
-        logger.debug("Found %d sections in room.", len(sections))
-        if not sections and content is not None and isinstance(content, dict):
-            logger.debug("Content keys: %s", list(content.keys()))
-
-        new_releases = []
         matchers = room_title_matchers(storefront)
-        for sec in sections:
+        for sec in _page_sections(html) or []:
             title, _ = _section_title(sec)
             logger.debug("Checking section: %s", title)
-
             if _title_matches(title, matchers):
-                items = sec.get("items", [])
-                for item in items:
-                    actual_item = item.get("item", item)
-
-                    # Item fallback
-                    if not actual_item:
-                        continue
-
-                    title_val, artist_val, url_val, adam_id = None, None, None, None
-
-                    if "attributes" in actual_item:
-                        attrs = actual_item["attributes"]
-                        title_val = attrs.get("title") or attrs.get("name")
-                        artist_val = attrs.get("artistName")
-                        url_val = attrs.get("url")
-                    else:
-                        if actual_item.get("titleLinks"):
-                            title_val = actual_item["titleLinks"][0].get("title")
-
-                        if actual_item.get("subtitleLinks"):
-                            artist_val = actual_item["subtitleLinks"][0].get("title")
-
-                        desc = actual_item.get("contentDescriptor", {})
-                        url_val = desc.get("url")
-                        adam_id = desc.get("identifiers", {}).get("storeAdamID")
-
-                    if not adam_id and url_val:
-                        adam_m = re.search(r"/(\d+)(?:\?.*)?$", url_val)
-                        adam_id = adam_m.group(1) if adam_m else actual_item.get("id")
-                        if adam_id and "-" in str(adam_id):
-                            adam_id = str(adam_id).split("-")[-1].strip()
-
-                    if title_val and url_val and adam_id:
-                        release_info = {
-                            "storeAdamID": adam_id,
-                            "title": title_val,
-                            "artist": artist_val,
-                            "url": url_val,
-                            "storefronts": [storefront],
-                        }
-                        new_releases.append(release_info)
-                break
-        return new_releases
+                releases = [_parse_page_item(item, storefront) for item in sec.get("items", [])]
+                return [r for r in releases if r]
+        return []
