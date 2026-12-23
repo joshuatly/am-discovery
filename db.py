@@ -1147,46 +1147,31 @@ def search_artists_local(query: str, limit: int = 25) -> list[dict]:
             (q_contains, q_contains),
         ).fetchall()
 
-    def _rank(row: dict) -> tuple:
-        alt = (row.get("alt_name") or "").lower()
-        n = (row["name"] or "").lower()
-        sort_key = alt if alt else n
-        if alt and alt == q_lower:
-            return (1, sort_key)
-        if alt and alt.startswith(q_lower):
-            return (2, sort_key)
-        if n == q_lower:
-            return (3, sort_key)
-        if n.startswith(q_lower):
-            return (4, sort_key)
-        if q_lower in n:
-            return (5, sort_key)
-        return (6, sort_key)
-
-    def _match_reason(row: dict) -> str:
-        alt = (row.get("alt_name") or "").lower()
-        n = (row["name"] or "").lower()
-        if alt and alt == q_lower:
-            return "name_exact"
-        if alt and alt.startswith(q_lower):
-            return "name_prefix"
-        if n == q_lower:
-            return "name_exact"
-        if n.startswith(q_lower):
-            return "name_prefix"
-        if q_lower in n:
-            return "name_contains"
-        return "info_contains"
+    def _match(row: dict) -> tuple[int, str]:
+        """(rank, match_reason) — a lower rank is a better match."""
+        alt = (row["alt_name"] or "").lower()
+        name = (row["name"] or "").lower()
+        if alt == q_lower:
+            return 1, "name_exact"
+        if alt.startswith(q_lower):
+            return 2, "name_prefix"
+        if name == q_lower:
+            return 3, "name_exact"
+        if name.startswith(q_lower):
+            return 4, "name_prefix"
+        if q_lower in name:
+            return 5, "name_contains"
+        return 6, "info_contains"
 
     seen: set = set()
     combined: list[dict] = []
     for r in [dict(r) for r in rows_artists] + [dict(r) for r in rows_albums]:
         if r["artist_id"] not in seen:
             seen.add(r["artist_id"])
-            r["match_reason"] = _match_reason(r)
+            r["match_reason"] = _match(r)[1]
             combined.append(r)
 
-    combined.sort(key=_rank)
+    combined.sort(key=lambda r: (_match(r)[0], (r["alt_name"] or r["name"] or "").lower()))
     return combined[:limit]
 
 
