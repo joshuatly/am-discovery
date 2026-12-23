@@ -347,6 +347,12 @@ function routeLink(hash, cls, text, onNav) {
   return a;
 }
 
+// Remembers what is already known about an artist, so the artist page can show it
+// for artists that aren't in the database yet.
+function setArtistHint(artist) {
+  state.artistHint = { ...artist, id: String(artist.id) };
+}
+
 // ---------------------------------------------------------------------------
 // Artist links helper — renders multiple linked artist names or falls back
 // to a single artist name/link when artists_json is not available.
@@ -360,7 +366,7 @@ function makeArtistLinks(album, cls, onNav) {
       if (i > 0) wrap.appendChild(document.createTextNode(", "));
       if (a.id) {
         wrap.appendChild(routeLink(`#/artist/${a.id}`, "artist-link", a.name || "—", () => {
-          state.artistHint = { id: String(a.id), name: a.name, url: a.url, artwork_url: a.artwork_url, genre: a.genre };
+          setArtistHint(a);
           if (onNav) onNav();
         }));
       } else {
@@ -398,11 +404,7 @@ function albumCard(album) {
     artWrap.appendChild(seed);
   }
   if (album.track_count) {
-    const mvCount = album.music_video_count || 0;
-    const songCount = album.track_count - mvCount;
-    const chipLabel = mvCount > 0 ? `${songCount}+${mvCount}` : `${album.track_count}`;
-    const tc = el("span", "track-count-chip", chipLabel);
-    artWrap.appendChild(tc);
+    artWrap.appendChild(el("span", "track-count-chip", trackCountText(album)));
   }
   card.appendChild(artWrap);
 
@@ -458,6 +460,12 @@ function albumCard(album) {
   return card;
 }
 
+// "12", or "10+2" for 10 songs and 2 music videos.
+function trackCountText(album) {
+  const videos = album.music_video_count || 0;
+  return videos > 0 ? `${album.track_count - videos}+${videos}` : `${album.track_count}`;
+}
+
 function albumGrid(albums) {
   const grid = el("div", "album-grid");
   albums.forEach(album => grid.appendChild(albumCard(album)));
@@ -474,19 +482,7 @@ function albumHash(storeAdamId) {
 // ---------------------------------------------------------------------------
 function artistCard(artist) {
   const card = artist.id
-    ? routeLink(`#/artist/${artist.id}`, "artist-card", null, () => {
-        state.artistHint = {
-          id: String(artist.id),
-          name: artist.name,
-          url: artist.url,
-          artwork_url: artist.artwork_url,
-          genre: artist.genre,
-          born_or_formed: artist.born_or_formed,
-          origin: artist.origin,
-          artist_bio: artist.artist_bio,
-          is_group: artist.is_group,
-        };
-      })
+    ? routeLink(`#/artist/${artist.id}`, "artist-card", null, () => setArtistHint(artist))
     : el("div", "artist-card");
   if (artist.id) card.dataset.id = artist.id;
 

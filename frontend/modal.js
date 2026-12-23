@@ -232,11 +232,7 @@ async function openModal(storeAdamId) {
     tags.appendChild(t);
   }
   if (album.track_count) {
-    const mvCount = album.music_video_count || 0;
-    const songCount = album.track_count - mvCount;
-    const countLabel = mvCount > 0 ? `${songCount}+${mvCount}` : `${album.track_count}`;
-    const t = el("span", "modal-tag", `🎵 ${countLabel} tracks`);
-    tags.appendChild(t);
+    tags.appendChild(el("span", "modal-tag", `🎵 ${trackCountText(album)} tracks`));
   }
   if (album.genre) {
     const t = el("span", "modal-tag", album.genre);

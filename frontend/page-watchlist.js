@@ -156,9 +156,7 @@ async function renderWatchlist(main, preferredSourceFilter = "", collectionStatu
     card.appendChild(avatarEl("watchlist-avatar", artist.name, artist.artwork_url));
 
     const info = el("div", "watchlist-info");
-    const name = routeLink(`#/artist/${artist.id}`, "watchlist-name", artist.name, () => {
-      state.artistHint = { id: String(artist.id), name: artist.name, url: artist.url, artwork_url: artist.artwork_url, genre: artist.genre, born_or_formed: artist.born_or_formed, origin: artist.origin, artist_bio: artist.artist_bio, is_group: artist.is_group };
-    });
+    const name = routeLink(`#/artist/${artist.id}`, "watchlist-name", artist.name, () => setArtistHint(artist));
     name.title = artist.name;
     info.appendChild(name);
     const sub = el("div", "watchlist-date", "Apple Music");

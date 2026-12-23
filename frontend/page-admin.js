@@ -286,19 +286,22 @@ function adminArtistRow(a, onChange) {
 // filtered count, not just this page.
 const ADMIN_RELEASES_PAGE_SIZE = 48;
 
+function fetchAdminReleases(sort, country, page, perPage) {
+  const qp = new URLSearchParams({ sort, page, per_page: perPage });
+  if (country) qp.set("country", country);
+  return API.get(`/api/admin/releases?${qp}`);
+}
+
 // Group-by-artist view needs the *entire* filtered set client-side (like the
 // watchlist page) so the A–Z index can jump across pages instead of only
 // scrolling within whatever page happened to load. Loops the paginated
 // endpoint until every matching row has been collected.
 async function fetchAllAdminReleases(sort, country) {
-  const perPage = 200;
   let items = [];
   let total = Infinity;
   let page = 1;
   while (items.length < total) {
-    const qp = new URLSearchParams({ sort, page, per_page: perPage });
-    if (country) qp.set("country", country);
-    const data = await API.get(`/api/admin/releases?${qp}`);
+    const data = await fetchAdminReleases(sort, country, page, 200);
     total = data.total;
     if (!data.items.length) break;
     items = items.concat(data.items);
@@ -399,11 +402,7 @@ async function renderAdminReleases(container) {
   try {
     data = grouped
       ? await fetchAllAdminReleases(state_sort, country)
-      : await (async () => {
-          const qp = new URLSearchParams({ sort: state_sort, page, per_page: ADMIN_RELEASES_PAGE_SIZE });
-          if (country) qp.set("country", country);
-          return API.get(`/api/admin/releases?${qp}`);
-        })();
+      : await fetchAdminReleases(state_sort, country, page, ADMIN_RELEASES_PAGE_SIZE);
   } catch {
     listWrap.innerHTML = "";
     listWrap.appendChild(adminEmpty("⚠️", "Could not load releases"));
@@ -527,12 +526,7 @@ function adminReleaseCard(r, onChange) {
   artLink.appendChild(art);
   artWrap.appendChild(artLink);
   // Track-count chip, same convention as the album tile (songs+music-videos).
-  if (r.track_count) {
-    const mvCount = r.music_video_count || 0;
-    const songCount = r.track_count - mvCount;
-    const chipLabel = mvCount > 0 ? `${songCount}+${mvCount}` : `${r.track_count}`;
-    artWrap.appendChild(el("span", "track-count-chip", chipLabel));
-  }
+  if (r.track_count) artWrap.appendChild(el("span", "track-count-chip", trackCountText(r)));
   card.appendChild(artWrap);
 
   const info = el("div", "admin-release-info");
