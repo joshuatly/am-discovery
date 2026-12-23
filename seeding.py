@@ -390,10 +390,6 @@ def apply_enabled_change() -> None:
     logger.info("[Seeding] Scanner disabled")
 
 
-def is_running() -> bool:
-    return _running
-
-
 def status() -> dict:
     """Lightweight status for the admin page."""
     cfg = load_config()

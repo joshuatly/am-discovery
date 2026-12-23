@@ -803,7 +803,7 @@ class TestWatchlist(DBTestCase):
 
 
 # ---------------------------------------------------------------------------
-# upsert_artist / get_artist_info / get_artist_artwork
+# upsert_artist / get_artist_info
 # ---------------------------------------------------------------------------
 
 
@@ -832,15 +832,6 @@ class TestArtist(DBTestCase):
         info = self.db.get_artist_info("ART1")
         self.assertEqual(info["name"], "Jay Chou")
         self.assertEqual(info["artwork_url"], "https://art.jpg")
-
-    def test_get_artist_artwork(self):
-        self.db.upsert_artist("ART1", artwork_url="https://art.jpg")
-        url = self.db.get_artist_artwork("ART1")
-        self.assertEqual(url, "https://art.jpg")
-
-    def test_get_artist_artwork_missing_returns_none(self):
-        result = self.db.get_artist_artwork("MISSING")
-        self.assertIsNone(result)
 
     def test_upsert_artist_updates_updated_at(self):
         self.db.upsert_artist("ART1", artwork_url="https://art.jpg")
@@ -1740,33 +1731,6 @@ class TestCheckAndUpdateNewReleases(DBTestCase):
         )
         wl = self.db.get_watchlist()
         self.assertEqual(wl[0]["collection_status"], "new_release")
-
-    def test_get_new_releases_since_returns_only_newer(self):
-        self.db.add_to_watchlist("ART1", "Artist One")
-        self._add_album("A1", "ART1", "2024-01-01")
-        self._add_album("A2", "ART1", "2024-06-15")
-        self._add_album("A3", "ART1", "2025-03-10")
-        rows = self.db.get_new_releases_since("ART1", "2024-05-01")
-        ids = [r["store_adam_id"] for r in rows]
-        self.assertEqual(set(ids), {"A2", "A3"})
-        # Newest first
-        self.assertEqual(rows[0]["store_adam_id"], "A3")
-
-    def test_get_new_releases_since_empty_when_no_match(self):
-        rows = self.db.get_new_releases_since("MISSING", "2020-01-01")
-        self.assertEqual(rows, [])
-
-    def test_get_latest_release_date(self):
-        self.db.add_to_watchlist("ART1", "Artist One")
-        self._add_album("A1", "ART1", "2024-01-15")
-        self._add_album("A2", "ART1", "2024-06-20")
-        self._add_album("A3", "ART1", "2023-12-01")
-        latest = self.db.get_latest_release_date("ART1")
-        self.assertEqual(latest, "2024-06-20")
-
-    def test_get_latest_release_date_no_albums(self):
-        latest = self.db.get_latest_release_date("ART1")
-        self.assertIsNone(latest)
 
 
 # ---------------------------------------------------------------------------

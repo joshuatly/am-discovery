@@ -440,12 +440,6 @@ def upsert_artist(
         )
 
 
-def get_artist_artwork(artist_id: str):
-    with get_conn() as conn:
-        row = conn.execute("SELECT artwork_url FROM artists WHERE artist_id = ?", (artist_id,)).fetchone()
-        return row["artwork_url"] if row else None
-
-
 def get_artist_info(artist_id: str):
     with get_conn() as conn:
         row = conn.execute(
@@ -464,8 +458,6 @@ def update_artist_musicbrainz_id(artist_id: str, musicbrainz_id: str | None):
 # ---------------------------------------------------------------------------
 # MusicBrainz seeding: per-album seed state
 # ---------------------------------------------------------------------------
-
-MB_SEED_STATUSES = {"known", "needs_seeding"}
 
 
 def set_album_seed_status(store_adam_id: str, status: str | None, mb_release_mbid: str | None = None):
@@ -873,33 +865,16 @@ def update_collection_status(artist_id: str, new_status: str) -> bool:
         return True
 
 
-def get_latest_release_date(artist_id: str) -> str | None:
-    """Return the latest release_date (ISO string) for an artist, or None."""
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT MAX(release_date) AS latest FROM albums WHERE artist_id = ? AND release_date IS NOT NULL",
-            (artist_id,),
-        ).fetchone()
-        return row["latest"] if row and row["latest"] else None
-
-
 def check_and_update_new_releases(artist_id: str) -> str | None:
-    """If a release exists newer than the artist's status baseline, fire notifications.
+    """Move a ``complete`` artist to ``new_release`` once a newer album is stored.
 
-    Fires for every ``collection_status`` (``new``, ``in_progress``, ``complete``,
-    ``new_release``). The baseline is ``collection_status_updated_at`` — set
-    when the artist was added or last transitioned — and advances every time
-    this function fires, so each new album triggers exactly one notification
-    batch.
+    "Newer" means a release date after ``collection_status_updated_at``: when the
+    artist was added or last changed status, or when this function last found a
+    newer album. Other statuses are kept, so ``new`` and the user's own
+    ``in_progress`` are not disturbed.
 
-    Status side-effect: only ``complete`` transitions to ``new_release`` (the
-    one user-visible state change driven by this function). Other statuses are
-    preserved so user-driven curation flows (``in_progress``) and the initial
-    ``new`` state are not disturbed.
-
-    Returns the cutoff date string (YYYY-MM-DD) used for the comparison if a
-    fire occurred, otherwise None. Callers can pass the returned date to
-    :func:`get_new_releases_since` to enumerate the releases that triggered it.
+    Returns the date (YYYY-MM-DD) compared against if there was a newer album,
+    otherwise None. Notifications don't depend on this: see notifications.py.
     """
     with get_conn() as conn:
         row = conn.execute(
@@ -928,18 +903,6 @@ def check_and_update_new_releases(artist_id: str) -> str | None:
             )
             return baseline_date
         return None
-
-
-def get_new_releases_since(artist_id: str, since_date: str) -> list[dict]:
-    """Return albums for ``artist_id`` with ``release_date > since_date``, newest first."""
-    with get_conn() as conn:
-        rows = conn.execute(
-            """SELECT * FROM albums
-               WHERE artist_id = ? AND release_date > ?
-               ORDER BY release_date DESC""",
-            (artist_id, since_date),
-        ).fetchall()
-        return [dict(r) for r in rows]
 
 
 def get_albums_first_seen_after(since_ts: int, min_release_date: str) -> list[dict]:

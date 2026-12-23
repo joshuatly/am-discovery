@@ -144,22 +144,16 @@ def _load_cors_proxy() -> str:
 
 
 class AppleMusicClient(DiscoveryMixin):
-    def __init__(self, user_token=None):
-        self.user_token = user_token
+    def __init__(self):
         self._cors_proxy = _load_cors_proxy()
         self.bearer_token = self._get_bearer_token()
 
         self._web_headers = {"User-Agent": _UA}
-        if self.user_token:
-            self._web_headers["Cookie"] = f"media-user-token={self.user_token}"
-
         self._amp_headers = {
             "User-Agent": _UA,
             "Origin": _MUSIC_BASE,
             "Referer": f"{_MUSIC_BASE}/",
         }
-        if self.user_token:
-            self._amp_headers["Music-User-Token"] = self.user_token
         self._set_auth_headers(self.bearer_token)
 
     def _set_auth_headers(self, token):
@@ -545,48 +539,6 @@ class AppleMusicClient(DiscoveryMixin):
                 next_link = page_data.get("next")
 
         return releases, artist_info
-
-    def get_artist_new_releases(self, url, storefront):
-        """Fetch latest releases for an artist via the catalog API (first page only)."""
-        m = re.search(r"music\.apple\.com/([a-z]{2})/artist/(?:[^/]+/)?(\d+)", url)
-        if not m:
-            return []
-        sf, artist_id = m.group(1), m.group(2)
-
-        data = self._amp_api_get(f"/v1/catalog/{sf}/artists/{artist_id}/albums", {"limit": "25"})
-
-        releases = []
-        for item in data.get("data", []):
-            adam_id = item.get("id")
-            attrs = item.get("attributes", {})
-            title_val = attrs.get("name")
-            artist_val = attrs.get("artistName")
-            item_url = attrs.get("url")
-            if adam_id and title_val:
-                releases.append(
-                    {
-                        "storeAdamID": adam_id,
-                        "title": title_val,
-                        "artist": artist_val,
-                        "url": item_url,
-                        "storefronts": [storefront],
-                    },
-                )
-        return releases
-
-    def search(
-        self,
-        term: str,
-        storefront: str = "us",
-        types: str = "songs,music-videos,albums,playlists,artists",
-        limit: int = 50,
-        offset: int = 0,
-    ) -> dict:
-        """Search the Apple Music catalog. Returns the raw API response dict."""
-        return self._amp_api_get(
-            f"/v1/catalog/{storefront}/search",
-            {"term": term, "types": types, "limit": limit, "offset": offset},
-        )
 
     def get_artist_info_only(self, artist_id: str, storefront: str) -> dict:
         """Fetch extended artist attributes without fetching releases."""

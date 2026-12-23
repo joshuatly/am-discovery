@@ -48,13 +48,13 @@ def _make_jwt(exp: int) -> str:
     return f"{header}.{payload}.fakesig"
 
 
-def _make_client(bearer_token="test-token", user_token=None):
+def _make_client(bearer_token="test-token"):
     """Return an AppleMusicClient with _get_bearer_token and _load_cors_proxy short-circuited."""
     with (
         patch("client._load_cors_proxy", return_value=""),
         patch.object(AppleMusicClient, "_get_bearer_token", return_value=bearer_token),
     ):
-        return AppleMusicClient(user_token=user_token)
+        return AppleMusicClient()
 
 
 ROOM_HTML_TEMPLATE = """
@@ -1073,63 +1073,6 @@ class TestGetArtistAllReleases(unittest.TestCase):
         self.assertIn("bornOrFormed", calls[0]["extend"])
         self.assertIn("origin", calls[0]["extend"])
         self.assertIn("artistBio", calls[0]["extend"])
-
-
-# ---------------------------------------------------------------------------
-# get_artist_new_releases
-# ---------------------------------------------------------------------------
-
-
-class TestGetArtistNewReleases(unittest.TestCase):
-    def setUp(self):
-        self.client = _make_client()
-
-    def test_returns_empty_for_invalid_url(self):
-        result = self.client.get_artist_new_releases("https://example.com/not-an-artist", "us")
-        self.assertEqual(result, [])
-
-    def test_extracts_releases_from_api(self):
-        api_data = {
-            "data": [
-                {
-                    "id": "111222333",
-                    "attributes": {
-                        "name": "Great Album",
-                        "artistName": "Great Artist",
-                        "url": "https://music.apple.com/us/album/great/111222333",
-                    },
-                },
-            ],
-        }
-        with patch.object(self.client, "_amp_api_get", return_value=api_data):
-            releases = self.client.get_artist_new_releases(_ARTIST_URL, "us")
-        self.assertEqual(len(releases), 1)
-        self.assertEqual(releases[0]["title"], "Great Album")
-        self.assertEqual(releases[0]["storeAdamID"], "111222333")
-        self.assertEqual(releases[0]["storefronts"], ["us"])
-
-    def test_returns_empty_when_data_key_missing(self):
-        with patch.object(self.client, "_amp_api_get", return_value={}):
-            self.assertEqual(self.client.get_artist_new_releases(_ARTIST_URL, "us"), [])
-
-    def test_returns_empty_when_data_is_empty_list(self):
-        with patch.object(self.client, "_amp_api_get", return_value={"data": []}):
-            self.assertEqual(self.client.get_artist_new_releases(_ARTIST_URL, "us"), [])
-
-    def test_skips_items_without_id(self):
-        api_data = {
-            "data": [
-                {"attributes": {"name": "No ID Album", "artistName": "Artist", "url": "..."}},
-                {
-                    "id": "999",
-                    "attributes": {"name": "Has ID", "artistName": "Artist", "url": "..."},
-                },
-            ],
-        }
-        with patch.object(self.client, "_amp_api_get", return_value=api_data):
-            releases = self.client.get_artist_new_releases(_ARTIST_URL, "us")
-        self.assertEqual(len(releases), 1)
-        self.assertEqual(releases[0]["storeAdamID"], "999")
 
 
 # ---------------------------------------------------------------------------
