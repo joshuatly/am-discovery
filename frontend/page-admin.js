@@ -358,21 +358,10 @@ async function renderAdminReleases(container) {
   // Country filter row — mirrors the watchlist Country filter. Pushed down to
   // the API so the count/pagination reflect the filtered set, not just this page.
   const filters = el("div", "admin-filters");
-  const sfFilterBar = el("div", "sf-filter-bar");
-  const sfButtons = [["All", ""], ...(state.configuredStorefronts || []).map(sf => [sf.toUpperCase(), sf.toLowerCase()])];
-  sfButtons.forEach(([label, code]) => {
-    const btn = el("button", "sf-filter-btn" + (code ? ` ${code}` : "") + (country === code ? " active" : ""));
-    btn.textContent = label;
-    btn.addEventListener("click", () => {
-      state.adminReleaseCountry = code;
-      gotoPage(1);
-    });
-    sfFilterBar.appendChild(btn);
-  });
-  const countryRow = el("div", "filter-row");
-  countryRow.appendChild(el("span", "filter-row-label", "Country"));
-  countryRow.appendChild(sfFilterBar);
-  filters.appendChild(countryRow);
+  filters.appendChild(storefrontFilterRow("Country", country, code => {
+    state.adminReleaseCountry = code;
+    gotoPage(1);
+  }));
   container.appendChild(filters);
 
   // Controls

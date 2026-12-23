@@ -891,3 +891,42 @@ describe("sfColor", () => {
     expect(ctx.appWindow.sfColor("us")).toBe(ctx.appWindow.sfPaletteColor("us").fg);
   });
 });
+
+// ---------------------------------------------------------------------------
+// List page controls
+// ---------------------------------------------------------------------------
+
+describe("filterRow", () => {
+  test("renders a labelled button per option, highlights the active one and reports clicks", () => {
+    const onPick = jest.fn();
+    const row = ctx.appWindow.filterRow("Status", [["", "All"], ["new", "New"]], "new", onPick, {
+      barCls: "cs-filter-bar",
+      btnCls: code => "cs-filter-btn" + (code ? ` status-${code}` : ""),
+    });
+    expect(row.querySelector(".filter-row-label").textContent).toBe("Status");
+    const buttons = [...row.querySelectorAll(".cs-filter-bar button")];
+    expect(buttons.map(b => [b.textContent, b.className])).toEqual([
+      ["All", "cs-filter-btn"],
+      ["New", "cs-filter-btn status-new active"],
+    ]);
+    buttons[0].click();
+    expect(onPick).toHaveBeenCalledWith("");
+  });
+
+  test("storefrontFilterRow offers All plus the configured storefronts", () => {
+    const state = ctx.appWindow.__test_state;
+    const saved = state.configuredStorefronts;
+    const options = sfs => {
+      state.configuredStorefronts = sfs;
+      const row = ctx.appWindow.storefrontFilterRow("Region", "jp", () => {});
+      return [...row.querySelectorAll(".sf-filter-bar button")].map(b => [b.textContent, b.className]);
+    };
+    expect(options(["JP", "us"])).toEqual([
+      ["All", "sf-filter-btn"],
+      ["JP", "sf-filter-btn jp active"],
+      ["US", "sf-filter-btn us"],
+    ]);
+    expect(options(null)).toEqual([["All", "sf-filter-btn"]]);
+    state.configuredStorefronts = saved;
+  });
+});

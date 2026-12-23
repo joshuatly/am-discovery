@@ -40,16 +40,32 @@ function renderArtistReleaseGrid(releases, container) {
       const header = el("div", "release-section-header");
       header.innerHTML = `${label} <span class="release-section-count">${items.length}</span>`;
       section.appendChild(header);
-      const grid = el("div", "album-grid");
-      items.forEach(album => grid.appendChild(albumCard(album)));
-      section.appendChild(grid);
+      section.appendChild(albumGrid(items));
       container.appendChild(section);
     });
   } else {
-    const grid = el("div", "album-grid");
-    filtered.forEach(album => grid.appendChild(albumCard(album)));
-    container.appendChild(grid);
+    container.appendChild(albumGrid(filtered));
   }
+}
+
+// ---------------------------------------------------------------------------
+// Filter rows shared by New Releases and All Albums
+// ---------------------------------------------------------------------------
+// Region row, ending with a "Watched" on/off button.
+function regionFilterRow(storefront, watchedOnly, watchedTitle, { onStorefront, onWatched }) {
+  const row = storefrontFilterRow("Region", storefront, onStorefront);
+  const watched = el("button", `sf-filter-btn watched-toggle${watchedOnly ? " active" : ""}`, "Watched");
+  watched.title = watchedTitle;
+  watched.addEventListener("click", () => onWatched(!watchedOnly));
+  row.querySelector(".sf-filter-bar").appendChild(watched);
+  return row;
+}
+
+function releaseSortRow(sort, onPick) {
+  return filterRow("Sort", [["release_date", "Release Date"], ["first_seen", "First Seen"]], sort, code => {
+    ReleasesPrefs.setSort(code);
+    onPick(code);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -61,6 +77,12 @@ async function renderNewReleases(main, page = 1, query = "", storefront = "", wa
   state.currentStorefront = storefront;
   state.currentWatchedOnly = watchedOnly;
   state.currentSort = sort;
+
+  // Re-render with some settings changed; anything but paging goes back to page 1.
+  const show = changes => {
+    const s = { page: 1, query, storefront, watchedOnly, sort, ...changes };
+    return renderNewReleases(main, s.page, s.query, s.storefront, s.watchedOnly, s.sort);
+  };
 
   // Load config once
   if (state.configuredStorefronts === null || state.discoveryStorefronts === null) {
@@ -83,59 +105,20 @@ async function renderNewReleases(main, page = 1, query = "", storefront = "", wa
   const wrap = el("div", "page-enter");
   wrap.appendChild(buildHeader("🎵 New Releases", sfSubtitle));
 
-  // Controls: filters (left) + search (right)
-  const controls = el("div", "page-controls");
-  const filtersDiv = el("div", "page-controls-filters");
-  const searchDiv = el("div", "page-controls-search");
-  const inp = el("input", "search-input");
-  inp.type = "text";
-  inp.placeholder = "Search title or artist…";
-  inp.value = query;
-  inp.id = "releases-search";
-  bindListSearch(main, inp, q => renderNewReleases(main, 1, q, state.currentStorefront, state.currentWatchedOnly));
-  searchDiv.appendChild(inp);
-  controls.appendChild(filtersDiv);
-  controls.appendChild(searchDiv);
+  const { controls, filters, input } = buildListControls("Search title or artist…", query);
+  input.id = "releases-search";
+  bindListSearch(main, input, q => show({ query: q }));
+  filters.appendChild(regionFilterRow(storefront, watchedOnly, "Show only releases from watched artists", {
+    onStorefront: code => show({ storefront: code }),
+    onWatched: on => show({ watchedOnly: on }),
+  }));
+  filters.appendChild(releaseSortRow(sort, code => show({ sort: code })));
   wrap.appendChild(controls);
 
   const gridWrap = el("div");
   gridWrap.appendChild(skeletonGrid(12));
   wrap.appendChild(gridWrap);
   main.appendChild(wrap);
-  const filterBar = el("div", "sf-filter-bar");
-  const sfButtons = [["All", ""], ...state.configuredStorefronts.map(sf => [sf.toUpperCase(), sf.toLowerCase()])];
-  sfButtons.forEach(([label, code]) => {
-    const btn = el("button", "sf-filter-btn" + (code ? ` ${code}` : "") + (storefront === code ? " active" : ""));
-    btn.textContent = label;
-    btn.addEventListener("click", () => renderNewReleases(main, 1, state.currentQuery, code, state.currentWatchedOnly));
-    filterBar.appendChild(btn);
-  });
-
-  // Watched-only toggle
-  const watchedToggle = el("button", `sf-filter-btn watched-toggle${watchedOnly ? " active" : ""}`, "Watched");
-  watchedToggle.title = "Show only releases from watched artists";
-  watchedToggle.addEventListener("click", () => renderNewReleases(main, 1, state.currentQuery, state.currentStorefront, !watchedOnly));
-  filterBar.appendChild(watchedToggle);
-
-  const sfRow = el("div", "filter-row");
-  sfRow.appendChild(el("span", "filter-row-label", "Region"));
-  sfRow.appendChild(filterBar);
-  filtersDiv.appendChild(sfRow);
-
-  // Sort bar
-  const sortBar = el("div", "type-filter-bar");
-  [["release_date", "Release Date"], ["first_seen", "First Seen"]].forEach(([code, label]) => {
-    const btn = el("button", "type-filter-btn" + (sort === code ? " active" : ""), label);
-    btn.addEventListener("click", () => {
-      ReleasesPrefs.setSort(code);
-      renderNewReleases(main, 1, state.currentQuery, state.currentStorefront, state.currentWatchedOnly, code);
-    });
-    sortBar.appendChild(btn);
-  });
-  const sortRow = el("div", "filter-row");
-  sortRow.appendChild(el("span", "filter-row-label", "Sort"));
-  sortRow.appendChild(sortBar);
-  filtersDiv.appendChild(sortRow);
 
   // Fetch
   await loadWatchedIds();
@@ -159,14 +142,12 @@ async function renderNewReleases(main, page = 1, query = "", storefront = "", wa
     return;
   }
 
-  const grid = el("div", "album-grid");
-  data.items.forEach(album => grid.appendChild(albumCard(album)));
-  gridWrap.appendChild(grid);
+  gridWrap.appendChild(albumGrid(data.items));
 
   // Pagination
   const totalPages = Math.ceil(data.total / state.perPage);
   if (totalPages > 1) {
-    gridWrap.appendChild(buildPagination(page, totalPages, p => renderNewReleases(main, p, state.currentQuery, state.currentStorefront, state.currentWatchedOnly, sort)));
+    gridWrap.appendChild(buildPagination(page, totalPages, p => show({ page: p })));
   }
 }
 
@@ -181,21 +162,19 @@ async function renderAllReleases(main, page = 1, query = "", storefront = "", wa
   state.allReleasesStorefront = storefront;
   state.allReleasesWatchedOnly = watchedOnly;
   state.allReleasesTypeFilter = typeFilter;
+
+  // Re-render with some settings changed; anything but paging goes back to page 1.
+  const show = changes => {
+    const s = { page: 1, query, storefront, watchedOnly, typeFilter, sort, ...changes };
+    return renderAllReleases(main, s.page, s.query, s.storefront, s.watchedOnly, s.typeFilter, s.sort);
+  };
+
   main.innerHTML = "";
   const wrap = el("div", "page-enter");
   wrap.appendChild(buildHeader("📀 All Albums", "Every album in your local database"));
 
-  const controls = el("div", "page-controls");
-  const filtersDiv = el("div", "page-controls-filters");
-  const searchDiv = el("div", "page-controls-search");
-  const inp = el("input", "search-input");
-  inp.type = "text";
-  inp.placeholder = "Search title or artist…";
-  inp.value = query;
-  bindListSearch(main, inp, q => renderAllReleases(main, 1, q, storefront, watchedOnly, typeFilter));
-  searchDiv.appendChild(inp);
-  controls.appendChild(filtersDiv);
-  controls.appendChild(searchDiv);
+  const { controls, filters, input } = buildListControls("Search title or artist…", query);
+  bindListSearch(main, input, q => show({ query: q }));
   wrap.appendChild(controls);
 
   if (state.configuredStorefronts === null) {
@@ -206,55 +185,14 @@ async function renderAllReleases(main, page = 1, query = "", storefront = "", wa
       state.configuredStorefronts = [];
     }
   }
-  const filterBar = el("div", "sf-filter-bar");
-  const sfButtons = [["All", ""], ...state.configuredStorefronts.map(sf => [sf.toUpperCase(), sf.toLowerCase()])];
-  sfButtons.forEach(([label, code]) => {
-    const btn = el("button", "sf-filter-btn" + (code ? ` ${code}` : "") + (storefront === code ? " active" : ""));
-    btn.textContent = label;
-    btn.addEventListener("click", () => renderAllReleases(main, 1, query, code, watchedOnly, typeFilter));
-    filterBar.appendChild(btn);
-  });
 
-  // Watched-only toggle
-  const watchedToggle = el("button", `sf-filter-btn watched-toggle${watchedOnly ? " active" : ""}`, "Watched");
-  watchedToggle.title = "Show only albums from watched artists";
-  watchedToggle.addEventListener("click", () => renderAllReleases(main, 1, query, storefront, !watchedOnly, typeFilter));
-  filterBar.appendChild(watchedToggle);
-
-  const sfRow = el("div", "filter-row");
-  sfRow.appendChild(el("span", "filter-row-label", "Region"));
-  sfRow.appendChild(filterBar);
-  filtersDiv.appendChild(sfRow);
-
-  const typeFilterBar = el("div", "type-filter-bar");
-  [["All", ""], ...RELEASE_TYPE_ORDER.map(k => [RELEASE_TYPE_LABELS[k], k])].forEach(([label, code]) => {
-    const btn = el("button", "type-filter-btn" + (typeFilter === code ? " active" : ""));
-    btn.textContent = label;
-    btn.addEventListener("click", () => {
-      state.allReleasesTypeFilter = code;
-      renderAllReleases(main, 1, query, storefront, watchedOnly, code, sort);
-    });
-    typeFilterBar.appendChild(btn);
-  });
-  const typeRow = el("div", "filter-row");
-  typeRow.appendChild(el("span", "filter-row-label", "Type"));
-  typeRow.appendChild(typeFilterBar);
-  filtersDiv.appendChild(typeRow);
-
-  // Sort bar
-  const sortBar = el("div", "type-filter-bar");
-  [["release_date", "Release Date"], ["first_seen", "First Seen"]].forEach(([code, label]) => {
-    const btn = el("button", "type-filter-btn" + (sort === code ? " active" : ""), label);
-    btn.addEventListener("click", () => {
-      ReleasesPrefs.setSort(code);
-      renderAllReleases(main, 1, query, storefront, watchedOnly, typeFilter, code);
-    });
-    sortBar.appendChild(btn);
-  });
-  const sortRow = el("div", "filter-row");
-  sortRow.appendChild(el("span", "filter-row-label", "Sort"));
-  sortRow.appendChild(sortBar);
-  filtersDiv.appendChild(sortRow);
+  filters.appendChild(regionFilterRow(storefront, watchedOnly, "Show only albums from watched artists", {
+    onStorefront: code => show({ storefront: code }),
+    onWatched: on => show({ watchedOnly: on }),
+  }));
+  const types = [["", "All"], ...RELEASE_TYPE_ORDER.map(k => [k, RELEASE_TYPE_LABELS[k]])];
+  filters.appendChild(filterRow("Type", types, typeFilter, code => show({ typeFilter: code })));
+  filters.appendChild(releaseSortRow(sort, code => show({ sort: code })));
 
   const gridWrap = el("div");
   gridWrap.appendChild(skeletonGrid(12));
@@ -282,12 +220,10 @@ async function renderAllReleases(main, page = 1, query = "", storefront = "", wa
     return;
   }
 
-  const grid = el("div", "album-grid");
-  data.items.forEach(album => grid.appendChild(albumCard(album)));
-  gridWrap.appendChild(grid);
+  gridWrap.appendChild(albumGrid(data.items));
 
   const totalPages = Math.ceil(data.total / state.perPage);
   if (totalPages > 1) {
-    gridWrap.appendChild(buildPagination(page, totalPages, p => renderAllReleases(main, p, query, storefront, watchedOnly, typeFilter, sort)));
+    gridWrap.appendChild(buildPagination(page, totalPages, p => show({ page: p })));
   }
 }

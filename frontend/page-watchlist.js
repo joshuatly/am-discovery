@@ -21,21 +21,13 @@ async function renderWatchlist(main, preferredSourceFilter = "", collectionStatu
   wrap.appendChild(buildHeader("⭐ Artist Watchlist", "Artists you're following"));
   main.appendChild(wrap);
 
-  const controls = el("div", "page-controls");
-  const filtersDiv = el("div", "page-controls-filters");
-  const searchDiv = el("div", "page-controls-search");
-  const searchInput = el("input", "search-input");
-  searchInput.type = "text";
-  searchInput.placeholder = "Search artists…";
+  const { controls, filters, input: searchInput } = buildListControls("Search artists…");
   const amSearchLabel = el("label", "am-search-label");
   const amSearchCheck = el("input");
   amSearchCheck.type = "checkbox";
   amSearchLabel.appendChild(amSearchCheck);
   amSearchLabel.appendChild(document.createTextNode(" Also search Apple Music"));
-  searchDiv.appendChild(searchInput);
-  searchDiv.appendChild(amSearchLabel);
-  controls.appendChild(filtersDiv);
-  controls.appendChild(searchDiv);
+  searchInput.after(amSearchLabel);
   wrap.appendChild(controls);
 
   const qpParts = [];
@@ -61,7 +53,6 @@ async function renderWatchlist(main, preferredSourceFilter = "", collectionStatu
     await loadWatchedIds();
   }
 
-  // Filter by preferred source
   if (state.configuredStorefronts === null) {
     try {
       const cfg = await API.get("/api/system/config");
@@ -70,50 +61,19 @@ async function renderWatchlist(main, preferredSourceFilter = "", collectionStatu
       state.configuredStorefronts = [];
     }
   }
-  const psFilterBar = el("div", "sf-filter-bar");
-  const psButtons = [["All", ""], ...state.configuredStorefronts.map(sf => [sf.toUpperCase(), sf.toLowerCase()])];
-  psButtons.forEach(([label, code]) => {
-    const btn = el("button", "sf-filter-btn" + (code ? ` ${code}` : "") + (preferredSourceFilter === code ? " active" : ""));
-    btn.textContent = label;
-    btn.addEventListener("click", () => renderWatchlist(main, code, collectionStatusFilter, sortFilter));
-    psFilterBar.appendChild(btn);
-  });
-  const psRow = el("div", "filter-row");
-  psRow.appendChild(el("span", "filter-row-label", "Country"));
-  psRow.appendChild(psFilterBar);
-  filtersDiv.appendChild(psRow);
-
-  // Collection status filter bar
-  const csFilterBar = el("div", "cs-filter-bar");
-  const csButtons = [["", "All"], ...Object.entries(COLLECTION_STATUS_LABELS)];
-  csButtons.forEach(([code, label]) => {
-    const cls = "cs-filter-btn" + (code ? ` status-${code}` : "") + (collectionStatusFilter === code ? " active" : "");
-    const btn = el("button", cls);
-    btn.textContent = label;
-    btn.addEventListener("click", () => renderWatchlist(main, preferredSourceFilter, code, sortFilter));
-    csFilterBar.appendChild(btn);
-  });
-  const csRow = el("div", "filter-row");
-  csRow.appendChild(el("span", "filter-row-label", "Status"));
-  csRow.appendChild(csFilterBar);
-  filtersDiv.appendChild(csRow);
-
-  // Sort filter bar
-  const sortFilterBar = el("div", "cs-filter-bar sort-filter-bar");
-  const sortOptions = [["name", "Name"], ["added", "Added"], ["recent_release", "Recent Release"], ["recent_album", "Recent Album"]];
-  sortOptions.forEach(([code, label]) => {
-    const btn = el("button", "cs-filter-btn sort-filter-btn" + (sortFilter === code ? " active" : ""));
-    btn.textContent = label;
-    btn.addEventListener("click", () => {
-      WatchlistPrefs.setSortFilter(code);
-      renderWatchlist(main, preferredSourceFilter, collectionStatusFilter, code);
-    });
-    sortFilterBar.appendChild(btn);
-  });
-  const sortRow = el("div", "filter-row");
-  sortRow.appendChild(el("span", "filter-row-label", "Sort"));
-  sortRow.appendChild(sortFilterBar);
-  filtersDiv.appendChild(sortRow);
+  filters.appendChild(storefrontFilterRow("Country", preferredSourceFilter, code =>
+    renderWatchlist(main, code, collectionStatusFilter, sortFilter)));
+  const statuses = [["", "All"], ...Object.entries(COLLECTION_STATUS_LABELS)];
+  filters.appendChild(filterRow("Status", statuses, collectionStatusFilter, code =>
+    renderWatchlist(main, preferredSourceFilter, code, sortFilter), {
+    barCls: "cs-filter-bar",
+    btnCls: code => "cs-filter-btn" + (code ? ` status-${code}` : ""),
+  }));
+  const sorts = [["name", "Name"], ["added", "Added"], ["recent_release", "Recent Release"], ["recent_album", "Recent Album"]];
+  filters.appendChild(filterRow("Sort", sorts, sortFilter, code => {
+    WatchlistPrefs.setSortFilter(code);
+    renderWatchlist(main, preferredSourceFilter, collectionStatusFilter, code);
+  }, { barCls: "cs-filter-bar sort-filter-bar", btnCls: () => "cs-filter-btn sort-filter-btn" }));
 
   // Results area: watched list + AM search suggestions
   const grid = el("div", "watchlist-grid");

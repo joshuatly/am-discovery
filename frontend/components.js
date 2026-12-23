@@ -193,6 +193,46 @@ function buildPagination(current, total, onPage) {
   return wrap;
 }
 
+// Top of a list page: filter rows on the left, search box on the right.
+function buildListControls(placeholder, query = "") {
+  const controls = el("div", "page-controls");
+  const filters = el("div", "page-controls-filters");
+  const search = el("div", "page-controls-search");
+  const input = el("input", "search-input");
+  input.type = "text";
+  input.placeholder = placeholder;
+  input.value = query;
+  search.appendChild(input);
+  controls.appendChild(filters);
+  controls.appendChild(search);
+  return { controls, filters, input };
+}
+
+// A labelled row of filter or sort buttons. `options` is [[code, text], …]; the
+// one whose code is `active` is highlighted, and a click calls `onPick(code)`.
+// `btnCls(code)` gives each button's class.
+function filterRow(label, options, active, onPick, { barCls = "type-filter-bar", btnCls = () => "type-filter-btn" } = {}) {
+  const bar = el("div", barCls);
+  options.forEach(([code, text]) => {
+    const btn = el("button", btnCls(code) + (code === active ? " active" : ""), text);
+    btn.addEventListener("click", () => onPick(code));
+    bar.appendChild(btn);
+  });
+  const row = el("div", "filter-row");
+  row.appendChild(el("span", "filter-row-label", label));
+  row.appendChild(bar);
+  return row;
+}
+
+// filterRow with "All" plus every configured storefront.
+function storefrontFilterRow(label, active, onPick) {
+  const options = [["", "All"], ...(state.configuredStorefronts || []).map(sf => [sf.toLowerCase(), sf.toUpperCase()])];
+  return filterRow(label, options, active, onPick, {
+    barCls: "sf-filter-bar",
+    btnCls: code => "sf-filter-btn" + (code ? ` ${code}` : ""),
+  });
+}
+
 // Search box of a list page. `run(query)` re-renders the page, which replaces
 // the box itself, so focus, caret and the exact text are carried over to the new
 // one and typing isn't interrupted. Text still being composed in an IME (Chinese,
@@ -367,6 +407,12 @@ function albumCard(album) {
   });
 
   return card;
+}
+
+function albumGrid(albums) {
+  const grid = el("div", "album-grid");
+  albums.forEach(album => grid.appendChild(albumCard(album)));
+  return grid;
 }
 
 // Route for an album's detail modal.
