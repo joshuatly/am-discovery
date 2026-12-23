@@ -90,18 +90,7 @@ async function renderWatchlist(main, preferredSourceFilter = "", collectionStatu
     card.dataset.artistId = artist.artist_id;
     card.dataset.displayLetter = indexLetter(artist.alt_name || artist.name);
 
-    const avatar = el("div", "watchlist-avatar");
-    if (artist.artwork_url) {
-      const img = el("img", "watchlist-avatar-img");
-      img.src = artist.artwork_url;
-      img.alt = "";
-      img.loading = "lazy";
-      img.onerror = () => { img.remove(); avatar.textContent = (artist.name || "?")[0].toUpperCase(); };
-      avatar.appendChild(img);
-    } else {
-      avatar.textContent = (artist.name || "?")[0].toUpperCase();
-    }
-    card.appendChild(avatar);
+    card.appendChild(avatarEl("watchlist-avatar", artist.name, artist.artwork_url));
 
     const info = el("div", "watchlist-info");
     const name = routeLink(`#/artist/${artist.artist_id}`, "watchlist-name", artist.name);
@@ -164,18 +153,7 @@ async function renderWatchlist(main, preferredSourceFilter = "", collectionStatu
     const card = el("div", "watchlist-card watchlist-card--suggestion");
     card.dataset.artistId = artist.id;
 
-    const avatar = el("div", "watchlist-avatar");
-    if (artist.artwork_url) {
-      const img = el("img", "watchlist-avatar-img");
-      img.src = artist.artwork_url;
-      img.alt = "";
-      img.loading = "lazy";
-      img.onerror = () => { img.remove(); avatar.textContent = (artist.name || "?")[0].toUpperCase(); };
-      avatar.appendChild(img);
-    } else {
-      avatar.textContent = (artist.name || "?")[0].toUpperCase();
-    }
-    card.appendChild(avatar);
+    card.appendChild(avatarEl("watchlist-avatar", artist.name, artist.artwork_url));
 
     const info = el("div", "watchlist-info");
     const name = routeLink(`#/artist/${artist.id}`, "watchlist-name", artist.name, () => {

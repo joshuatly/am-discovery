@@ -42,17 +42,7 @@ async function renderArtist(main, artistId) {
 
   // Header
   const header = el("div", "artist-header");
-  const avatar = el("div", "artist-avatar");
-  if (data.artist_artwork_url) {
-    const img = el("img", "artist-avatar-img");
-    img.src = data.artist_artwork_url;
-    img.alt = "";
-    img.onerror = () => { img.remove(); avatar.textContent = (data.artist_name || "?")[0].toUpperCase(); };
-    avatar.appendChild(img);
-  } else {
-    avatar.textContent = (data.artist_name || "?")[0].toUpperCase();
-  }
-  header.appendChild(avatar);
+  header.appendChild(avatarEl("artist-avatar", data.artist_name, data.artist_artwork_url, { lazy: false }));
 
   const meta = el("div", "artist-meta");
   const metaInfo = el("div", "artist-meta-info");

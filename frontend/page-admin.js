@@ -164,18 +164,7 @@ function adminArtistRow(a, onChange) {
 
   // Left: avatar + identity + links (avatar mirrors the watchlist card).
   const identity = el("div", "admin-artist-identity");
-  const avatar = el("div", "admin-artist-avatar");
-  if (a.artwork_url) {
-    const img = el("img", "admin-artist-avatar-img");
-    img.src = a.artwork_url;
-    img.alt = "";
-    img.loading = "lazy";
-    img.onerror = () => { img.remove(); avatar.textContent = (a.name || "?")[0].toUpperCase(); };
-    avatar.appendChild(img);
-  } else {
-    avatar.textContent = (a.name || "?")[0].toUpperCase();
-  }
-  identity.appendChild(avatar);
+  identity.appendChild(avatarEl("admin-artist-avatar", a.name, a.artwork_url));
 
   const left = el("div", "admin-artist-main");
   const name = el("div", "admin-artist-name", a.name || "—");

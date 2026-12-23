@@ -950,3 +950,15 @@ describe("alphaIndexEl", () => {
     expect(["é", "張", "", null].map(ctx.appWindow.indexLetter)).toEqual(["#", "#", "#", "#"]);
   });
 });
+
+describe("avatarEl", () => {
+  test("shows the artwork, and the initial when it is missing or fails to load", () => {
+    const avatar = ctx.appWindow.avatarEl("artist-avatar", "yoasobi", "https://img/a.jpg");
+    const img = avatar.querySelector("img.artist-avatar-img");
+    expect(img.src).toBe("https://img/a.jpg");
+    expect(avatar.textContent).toBe("");
+    img.onerror();
+    expect(avatar.innerHTML).toBe("Y");
+    expect(ctx.appWindow.avatarEl("artist-avatar", null, null).outerHTML).toBe('<div class="artist-avatar">?</div>');
+  });
+});

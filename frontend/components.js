@@ -28,6 +28,24 @@ function artworkEl(artworkUrl, cls) {
   return placeholderEl(cls);
 }
 
+// Artist picture, or the first letter of the name when there is no artwork or it
+// doesn't load. The image gets the class `<cls>-img`.
+function avatarEl(cls, name, artworkUrl, { lazy = true } = {}) {
+  const avatar = el("div", cls);
+  const showInitial = () => { avatar.textContent = (name || "?")[0].toUpperCase(); };
+  if (!artworkUrl) {
+    showInitial();
+    return avatar;
+  }
+  const img = el("img", `${cls}-img`);
+  img.src = artworkUrl;
+  img.alt = "";
+  if (lazy) img.loading = "lazy";
+  img.onerror = showInitial;
+  avatar.appendChild(img);
+  return avatar;
+}
+
 function placeholderEl(cls) {
   const d = el("div",
     cls === "album-artwork"       ? "album-artwork-placeholder" :
