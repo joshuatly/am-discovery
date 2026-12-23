@@ -487,7 +487,7 @@ class TestListAlbums(DBTestCase):
 
 
 # ---------------------------------------------------------------------------
-# search_albums
+# list_albums(query=...)
 # ---------------------------------------------------------------------------
 
 
@@ -511,49 +511,49 @@ class TestSearchAlbums(DBTestCase):
         )
 
     def test_search_by_title(self):
-        rows, total = self.db.search_albums("Blue")
+        rows, total = self.db.list_albums(query="Blue")
         self.assertEqual(total, 1)
         self.assertEqual(rows[0]["title"], "Blue Skies")
 
     def test_search_by_artist(self):
-        rows, total = self.db.search_albums("Alice")
+        rows, total = self.db.list_albums(query="Alice")
         self.assertEqual(total, 2)
 
     def test_search_case_insensitive(self):
-        rows, total = self.db.search_albums("blue")
+        rows, total = self.db.list_albums(query="blue")
         self.assertEqual(total, 1)
 
     def test_search_no_match(self):
-        rows, total = self.db.search_albums("XYZ_NO_MATCH")
+        rows, total = self.db.list_albums(query="XYZ_NO_MATCH")
         self.assertEqual(total, 0)
         self.assertEqual(rows, [])
 
     def test_search_with_storefront_filter(self):
-        rows, total = self.db.search_albums("Alice", storefront="us")
+        rows, total = self.db.list_albums(query="Alice", storefront="us")
         self.assertEqual(total, 2)
 
     def test_search_with_discovered_only(self):
-        rows, total = self.db.search_albums("Alice", discovered_only=True)
+        rows, total = self.db.list_albums(query="Alice", discovered_only=True)
         self.assertEqual(total, 1)
         self.assertEqual(rows[0]["source"], "discovered")
 
     def test_search_pagination(self):
-        rows, total = self.db.search_albums("Alice", page=1, per_page=1)
+        rows, total = self.db.list_albums(query="Alice", page=1, per_page=1)
         self.assertEqual(total, 2)
         self.assertEqual(len(rows), 1)
 
     def test_search_wildcard_match(self):
-        rows, total = self.db.search_albums("e")  # matches Alice, Green, Blue, Red
+        rows, total = self.db.list_albums(query="e")  # matches Alice, Green, Blue, Red
         self.assertGreater(total, 0)
 
     def test_search_with_release_type_filter(self):
         self.db.upsert_album(_minimal_album("A4", title="Live Night", artist="Alice", release_type="live-albums"))
-        rows, total = self.db.search_albums("Alice", release_type="live-albums")
+        rows, total = self.db.list_albums(query="Alice", release_type="live-albums")
         self.assertEqual(total, 1)
         self.assertEqual(rows[0]["release_type"], "live-albums")
 
     def test_search_release_type_empty_returns_all_matches(self):
-        rows, total = self.db.search_albums("Alice", release_type="")
+        rows, total = self.db.list_albums(query="Alice", release_type="")
         self.assertEqual(total, 2)
 
     def test_search_sort_first_seen(self):
@@ -561,7 +561,7 @@ class TestSearchAlbums(DBTestCase):
         with self.db.get_conn() as conn:
             conn.execute("UPDATE albums SET first_seen = 100 WHERE store_adam_id = 'A1'")
             conn.execute("UPDATE albums SET first_seen = 200 WHERE store_adam_id = 'A3'")
-        rows, _ = self.db.search_albums("Alice", sort="first_seen")
+        rows, _ = self.db.list_albums(query="Alice", sort="first_seen")
         self.assertEqual(rows[0]["store_adam_id"], "A3")
         self.assertEqual(rows[1]["store_adam_id"], "A1")
 
@@ -1397,7 +1397,7 @@ class TestWatchlistImportExport(DBTestCase):
 
 
 # ---------------------------------------------------------------------------
-# list_albums / search_albums — watched_only filter
+# list_albums — watched_only filter
 # ---------------------------------------------------------------------------
 
 
@@ -1422,8 +1422,8 @@ class TestWatchedOnlyFilter(DBTestCase):
         rows, total = self.db.list_albums(watched_only=False)
         self.assertEqual(total, 3)
 
-    def test_search_albums_watched_only(self):
-        rows, total = self.db.search_albums("a", watched_only=True)
+    def test_query_with_watched_only(self):
+        rows, total = self.db.list_albums(query="a", watched_only=True)
         for r in rows:
             self.assertIn(r["artist_id"], {"ART1", "ART3"})
 
@@ -1450,13 +1450,13 @@ class TestWatchedOnlyFilter(DBTestCase):
         ids = {r["store_adam_id"] for r in rows}
         self.assertIn("COLLAB", ids)
 
-    def test_search_albums_watched_only_secondary_artist(self):
+    def test_query_with_watched_only_secondary_artist(self):
         artists = [
             {"id": "ART2", "name": "Artist Two", "url": "", "artwork_url": None, "genre": None},
             {"id": "ART1", "name": "Artist One", "url": "", "artwork_url": None, "genre": None},
         ]
         self.db.upsert_album(_minimal_album("COLLAB", artist_id="ART2", artists_json=artists, title="Collab"))
-        rows, total = self.db.search_albums("Collab", watched_only=True)
+        rows, total = self.db.list_albums(query="Collab", watched_only=True)
         self.assertEqual(total, 1)
         self.assertEqual(rows[0]["store_adam_id"], "COLLAB")
 

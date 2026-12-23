@@ -284,7 +284,12 @@ def list_albums(
     watched_only: bool = False,
     release_type: str = "",
     sort: str = "release_date",
+    query: str = "",
 ):
+    """Return one page of albums matching every given filter, and the total number of matches.
+
+    ``query`` matches anywhere in the title or artist.
+    """
     if sort not in ALBUM_SORT_OPTIONS:
         sort = "release_date"
     order_by = "release_date DESC, first_seen DESC" if sort == "release_date" else "first_seen DESC, release_date DESC"
@@ -292,6 +297,9 @@ def list_albums(
     with get_conn() as conn:
         conditions = []
         params: list = []
+        if query:
+            conditions.append("(title LIKE ? OR artist LIKE ?)")
+            params += [f"%{query}%"] * 2
         if storefront:
             conditions.append("storefronts LIKE ?")
             params.append(f'%"{storefront.lower()}"%')
@@ -1083,47 +1091,6 @@ def get_watchlist_runs(limit: int = 200) -> list[dict]:
                 d[key] = []
         out.append(d)
     return out
-
-
-def search_albums(
-    query: str,
-    page: int = 1,
-    per_page: int = 50,
-    storefront: str = "",
-    discovered_only: bool = False,
-    watched_only: bool = False,
-    release_type: str = "",
-    sort: str = "release_date",
-):
-    if sort not in ALBUM_SORT_OPTIONS:
-        sort = "release_date"
-    order_by = "release_date DESC, first_seen DESC" if sort == "release_date" else "first_seen DESC, release_date DESC"
-    offset = (page - 1) * per_page
-    q = f"%{query}%"
-    with get_conn() as conn:
-        conditions = ["(title LIKE ? OR artist LIKE ?)"]
-        params: list = [q, q]
-        if storefront:
-            conditions.append("storefronts LIKE ?")
-            params.append(f'%"{storefront.lower()}"%')
-        if discovered_only:
-            conditions.append("source = 'discovered'")
-        if watched_only:
-            conditions.append(
-                "(artist_id IN (SELECT artist_id FROM watched_artists)"
-                " OR EXISTS (SELECT 1 FROM json_each(albums.artists_json)"
-                "  WHERE json_extract(value, '$.id') IN (SELECT artist_id FROM watched_artists)))"
-            )
-        if release_type:
-            conditions.append("release_type = ?")
-            params.append(release_type)
-        where = "WHERE " + " AND ".join(conditions)
-        total = conn.execute(f"SELECT COUNT(*) FROM albums {where}", params).fetchone()[0]
-        rows = conn.execute(
-            f"SELECT * FROM albums {where} ORDER BY {order_by} LIMIT ? OFFSET ?",
-            params + [per_page, offset],
-        ).fetchall()
-        return [dict(r) for r in rows], total
 
 
 def search_artists_local(query: str, limit: int = 25) -> list[dict]:

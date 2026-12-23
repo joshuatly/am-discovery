@@ -111,27 +111,16 @@ def api_releases():
     if sort not in {"release_date", "first_seen"}:
         return jsonify({"error": "invalid sort"}), 400
 
-    if q:
-        rows, total = db.search_albums(
-            q,
-            page,
-            per_page,
-            storefront=storefront,
-            discovered_only=discovered_only,
-            watched_only=watched_only,
-            release_type=release_type,
-            sort=sort,
-        )
-    else:
-        rows, total = db.list_albums(
-            page,
-            per_page,
-            storefront=storefront,
-            discovered_only=discovered_only,
-            watched_only=watched_only,
-            release_type=release_type,
-            sort=sort,
-        )
+    rows, total = db.list_albums(
+        page,
+        per_page,
+        storefront=storefront,
+        discovered_only=discovered_only,
+        watched_only=watched_only,
+        release_type=release_type,
+        sort=sort,
+        query=q,
+    )
 
     watched_ids = db.get_watched_artist_ids()
     result = []
