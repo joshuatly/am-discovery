@@ -4,6 +4,55 @@
 
 "use strict";
 
+// A value with an Edit button that swaps it for an input with Save / Cancel.
+// `renderValue(value)` returns the element shown; `save(value)` stores a new one
+// (null when emptied). `show(value)` replaces the value without saving it.
+function inlineTextEditor({ value, placeholder = "", renderValue, save, failMessage }) {
+  const box = el("span", "artist-alt-name-display");
+  let current;
+
+  function show(newValue) {
+    current = newValue || null;
+    box.innerHTML = "";
+    box.appendChild(renderValue(current));
+    const editBtn = el("button", "btn-alt-name-edit", "Edit");
+    editBtn.addEventListener("click", edit);
+    box.appendChild(editBtn);
+  }
+
+  function edit() {
+    box.innerHTML = "";
+    const input = el("input", "alt-name-input");
+    input.type = "text";
+    input.maxLength = 200;
+    if (placeholder) input.placeholder = placeholder;
+    input.value = current || "";
+    const saveBtn = el("button", "btn-alt-name-save", "Save");
+    const cancelBtn = el("button", "btn-alt-name-cancel", "Cancel");
+    saveBtn.addEventListener("click", async () => {
+      const newValue = input.value.trim() || null;
+      try {
+        await save(newValue);
+        show(newValue);
+      } catch {
+        alert(failMessage);
+        show(current);
+      }
+    });
+    cancelBtn.addEventListener("click", () => show(current));
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") saveBtn.click();
+    });
+    box.appendChild(input);
+    box.appendChild(saveBtn);
+    box.appendChild(cancelBtn);
+    input.focus();
+  }
+
+  show(value);
+  return { box, show };
+}
+
 // ---------------------------------------------------------------------------
 // Page: Artist Detail
 // ---------------------------------------------------------------------------
@@ -42,17 +91,7 @@ async function renderArtist(main, artistId) {
 
   // Header
   const header = el("div", "artist-header");
-  const avatar = el("div", "artist-avatar");
-  if (data.artist_artwork_url) {
-    const img = el("img", "artist-avatar-img");
-    img.src = data.artist_artwork_url;
-    img.alt = "";
-    img.onerror = () => { img.remove(); avatar.textContent = (data.artist_name || "?")[0].toUpperCase(); };
-    avatar.appendChild(img);
-  } else {
-    avatar.textContent = (data.artist_name || "?")[0].toUpperCase();
-  }
-  header.appendChild(avatar);
+  header.appendChild(avatarEl("artist-avatar", data.artist_name, data.artist_artwork_url, { lazy: false }));
 
   const meta = el("div", "artist-meta");
   const metaInfo = el("div", "artist-meta-info");
@@ -97,11 +136,14 @@ async function renderArtist(main, artistId) {
 
   // MusicBrainz link — direct if MBID stored, search fallback
   const mbLink = el("a", "artist-ext-link", "MusicBrainz ↗");
-  if (data.artist_musicbrainz_id) {
-    mbLink.href = `https://musicbrainz.org/artist/${data.artist_musicbrainz_id}`;
-  } else if (data.artist_name) {
-    mbLink.href = `https://musicbrainz.org/search?query=${encodeURIComponent(data.artist_name)}&type=artist`;
-  }
+  const pointMbLink = (mbid) => {
+    if (mbid) {
+      mbLink.href = `https://musicbrainz.org/artist/${mbid}`;
+    } else if (data.artist_name) {
+      mbLink.href = `https://musicbrainz.org/search?query=${encodeURIComponent(data.artist_name)}&type=artist`;
+    }
+  };
+  pointMbLink(data.artist_musicbrainz_id);
   mbLink.target = "_blank";
   mbLink.rel = "noopener";
   actionsRow.appendChild(mbLink);
@@ -228,49 +270,13 @@ async function renderArtist(main, artistId) {
   const altNameLabel = el("span", "artist-src-label", "Alt name:");
   altNameWrap.appendChild(altNameLabel);
 
-  const altNameDisplay = el("span", "artist-alt-name-display");
-  let _currentAltName = null;
-
-  function buildAltNameDisplay(currentAltName) {
-    _currentAltName = currentAltName || null;
-    altNameDisplay.innerHTML = "";
-    const valueEl = el("span", "artist-alt-name-value");
-    valueEl.textContent = currentAltName || "—";
-    altNameDisplay.appendChild(valueEl);
-    const editBtn = el("button", "btn-alt-name-edit", "Edit");
-    editBtn.addEventListener("click", () => {
-      altNameDisplay.innerHTML = "";
-      const input = document.createElement("input");
-      input.type = "text";
-      input.maxLength = 200;
-      input.className = "alt-name-input";
-      input.value = _currentAltName || "";
-      const saveBtn = el("button", "btn-alt-name-save", "Save");
-      const cancelBtn = el("button", "btn-alt-name-cancel", "Cancel");
-      saveBtn.addEventListener("click", async () => {
-        const newVal = input.value.trim() || null;
-        try {
-          await API.patch(`/api/watchlist/${artistId}`, { alt_name: newVal });
-          buildAltNameDisplay(newVal);
-        } catch {
-          alert("Failed to save alt name");
-          buildAltNameDisplay(_currentAltName);
-        }
-      });
-      cancelBtn.addEventListener("click", () => buildAltNameDisplay(_currentAltName));
-      input.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") saveBtn.click();
-      });
-      altNameDisplay.appendChild(input);
-      altNameDisplay.appendChild(saveBtn);
-      altNameDisplay.appendChild(cancelBtn);
-      input.focus();
-    });
-    altNameDisplay.appendChild(editBtn);
-  }
-
-  buildAltNameDisplay(null); // placeholder until async load
-  altNameWrap.appendChild(altNameDisplay);
+  const altNameEditor = inlineTextEditor({
+    value: null, // placeholder until async load
+    renderValue: altName => el("span", "artist-alt-name-value", altName || "—"),
+    save: altName => API.patch(`/api/watchlist/${artistId}`, { alt_name: altName }),
+    failMessage: "Failed to save alt name",
+  });
+  altNameWrap.appendChild(altNameEditor.box);
   links.appendChild(settingsRow);
   altNameWrap.style.display = isWatched ? "flex" : "none";
   links.appendChild(altNameWrap);
@@ -280,64 +286,23 @@ async function renderArtist(main, artistId) {
   const mbidLabel = el("span", "artist-src-label", "MBID:");
   mbidWrap.appendChild(mbidLabel);
 
-  const mbidDisplay = el("span", "artist-alt-name-display");
-  let _currentMbid = data.artist_musicbrainz_id || null;
-
-  function buildMbidDisplay(currentMbid) {
-    _currentMbid = currentMbid || null;
-    mbidDisplay.innerHTML = "";
-    if (_currentMbid) {
-      const link = el("a", "artist-alt-name-value", _currentMbid);
-      link.href = `https://musicbrainz.org/artist/${_currentMbid}`;
+  const mbidEditor = inlineTextEditor({
+    value: data.artist_musicbrainz_id,
+    placeholder: "MusicBrainz artist ID",
+    renderValue: (mbid) => {
+      pointMbLink(mbid);  // keep the MusicBrainz button above in step
+      if (!mbid) return el("span", "artist-alt-name-value", "—");
+      const link = el("a", "artist-alt-name-value", mbid);
+      link.href = `https://musicbrainz.org/artist/${mbid}`;
       link.target = "_blank";
       link.rel = "noopener";
       link.style.fontSize = "11px";
-      mbidDisplay.appendChild(link);
-      // Update the MusicBrainz link in actionsRow to use direct URL
-      mbLink.href = `https://musicbrainz.org/artist/${_currentMbid}`;
-    } else {
-      const valueEl = el("span", "artist-alt-name-value", "—");
-      mbidDisplay.appendChild(valueEl);
-      // Reset MB link to search
-      if (data.artist_name) {
-        mbLink.href = `https://musicbrainz.org/search?query=${encodeURIComponent(data.artist_name)}&type=artist`;
-      }
-    }
-    const editBtn = el("button", "btn-alt-name-edit", "Edit");
-    editBtn.addEventListener("click", () => {
-      mbidDisplay.innerHTML = "";
-      const input = document.createElement("input");
-      input.type = "text";
-      input.maxLength = 200;
-      input.className = "alt-name-input";
-      input.placeholder = "MusicBrainz artist ID";
-      input.value = _currentMbid || "";
-      const saveBtn = el("button", "btn-alt-name-save", "Save");
-      const cancelBtn = el("button", "btn-alt-name-cancel", "Cancel");
-      saveBtn.addEventListener("click", async () => {
-        const newVal = input.value.trim() || null;
-        try {
-          await API.patch(`/api/artists/${artistId}`, { musicbrainz_id: newVal });
-          buildMbidDisplay(newVal);
-        } catch {
-          alert("Failed to save MBID");
-          buildMbidDisplay(_currentMbid);
-        }
-      });
-      cancelBtn.addEventListener("click", () => buildMbidDisplay(_currentMbid));
-      input.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") saveBtn.click();
-      });
-      mbidDisplay.appendChild(input);
-      mbidDisplay.appendChild(saveBtn);
-      mbidDisplay.appendChild(cancelBtn);
-      input.focus();
-    });
-    mbidDisplay.appendChild(editBtn);
-  }
-
-  buildMbidDisplay(_currentMbid);
-  mbidWrap.appendChild(mbidDisplay);
+      return link;
+    },
+    save: mbid => API.patch(`/api/artists/${artistId}`, { musicbrainz_id: mbid }),
+    failMessage: "Failed to save MBID",
+  });
+  mbidWrap.appendChild(mbidEditor.box);
   links.appendChild(mbidWrap);
 
   watchBtn.addEventListener("click", async () => {
@@ -351,7 +316,7 @@ async function renderArtist(main, artistId) {
     if (nowWatched) {
       buildSrcOptions(ps);
       buildCsOptions("new");
-      buildAltNameDisplay(null);
+      altNameEditor.show(null);
     }
   });
 
@@ -360,7 +325,7 @@ async function renderArtist(main, artistId) {
     API.get(`/api/watchlist/${artistId}`).then(entry => {
       buildSrcOptions(entry?.preferred_source || null);
       buildCsOptions(entry?.collection_status || "new");
-      buildAltNameDisplay(entry?.alt_name || null);
+      altNameEditor.show(entry?.alt_name);
     }).catch(() => {});
   }
 
@@ -388,9 +353,7 @@ async function renderArtist(main, artistId) {
 
   // Stats
   const subtitle = el("p", "page-subtitle");
-  const trackFetched = data.releases.filter(r => r.tracks_fetched).length;
-  subtitle.textContent = `${data.releases.length} release${data.releases.length !== 1 ? "s" : ""} in database` +
-    (trackFetched ? ` · ${trackFetched} with tracklist` : "");
+  subtitle.textContent = `${data.releases.length} release${data.releases.length !== 1 ? "s" : ""} in database`;
   subtitle.style.marginBottom = "20px";
   wrap.appendChild(subtitle);
 

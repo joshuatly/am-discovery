@@ -284,7 +284,12 @@ def list_albums(
     watched_only: bool = False,
     release_type: str = "",
     sort: str = "release_date",
+    query: str = "",
 ):
+    """Return one page of albums matching every given filter, and the total number of matches.
+
+    ``query`` matches anywhere in the title or artist.
+    """
     if sort not in ALBUM_SORT_OPTIONS:
         sort = "release_date"
     order_by = "release_date DESC, first_seen DESC" if sort == "release_date" else "first_seen DESC, release_date DESC"
@@ -292,6 +297,9 @@ def list_albums(
     with get_conn() as conn:
         conditions = []
         params: list = []
+        if query:
+            conditions.append("(title LIKE ? OR artist LIKE ?)")
+            params += [f"%{query}%"] * 2
         if storefront:
             conditions.append("storefronts LIKE ?")
             params.append(f'%"{storefront.lower()}"%')
@@ -440,12 +448,6 @@ def upsert_artist(
         )
 
 
-def get_artist_artwork(artist_id: str):
-    with get_conn() as conn:
-        row = conn.execute("SELECT artwork_url FROM artists WHERE artist_id = ?", (artist_id,)).fetchone()
-        return row["artwork_url"] if row else None
-
-
 def get_artist_info(artist_id: str):
     with get_conn() as conn:
         row = conn.execute(
@@ -464,8 +466,6 @@ def update_artist_musicbrainz_id(artist_id: str, musicbrainz_id: str | None):
 # ---------------------------------------------------------------------------
 # MusicBrainz seeding: per-album seed state
 # ---------------------------------------------------------------------------
-
-MB_SEED_STATUSES = {"known", "needs_seeding"}
 
 
 def set_album_seed_status(store_adam_id: str, status: str | None, mb_release_mbid: str | None = None):
@@ -873,33 +873,16 @@ def update_collection_status(artist_id: str, new_status: str) -> bool:
         return True
 
 
-def get_latest_release_date(artist_id: str) -> str | None:
-    """Return the latest release_date (ISO string) for an artist, or None."""
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT MAX(release_date) AS latest FROM albums WHERE artist_id = ? AND release_date IS NOT NULL",
-            (artist_id,),
-        ).fetchone()
-        return row["latest"] if row and row["latest"] else None
-
-
 def check_and_update_new_releases(artist_id: str) -> str | None:
-    """If a release exists newer than the artist's status baseline, fire notifications.
+    """Move a ``complete`` artist to ``new_release`` once a newer album is stored.
 
-    Fires for every ``collection_status`` (``new``, ``in_progress``, ``complete``,
-    ``new_release``). The baseline is ``collection_status_updated_at`` — set
-    when the artist was added or last transitioned — and advances every time
-    this function fires, so each new album triggers exactly one notification
-    batch.
+    "Newer" means a release date after ``collection_status_updated_at``: when the
+    artist was added or last changed status, or when this function last found a
+    newer album. Other statuses are kept, so ``new`` and the user's own
+    ``in_progress`` are not disturbed.
 
-    Status side-effect: only ``complete`` transitions to ``new_release`` (the
-    one user-visible state change driven by this function). Other statuses are
-    preserved so user-driven curation flows (``in_progress``) and the initial
-    ``new`` state are not disturbed.
-
-    Returns the cutoff date string (YYYY-MM-DD) used for the comparison if a
-    fire occurred, otherwise None. Callers can pass the returned date to
-    :func:`get_new_releases_since` to enumerate the releases that triggered it.
+    Returns the date (YYYY-MM-DD) compared against if there was a newer album,
+    otherwise None. Notifications don't depend on this: see notifications.py.
     """
     with get_conn() as conn:
         row = conn.execute(
@@ -928,18 +911,6 @@ def check_and_update_new_releases(artist_id: str) -> str | None:
             )
             return baseline_date
         return None
-
-
-def get_new_releases_since(artist_id: str, since_date: str) -> list[dict]:
-    """Return albums for ``artist_id`` with ``release_date > since_date``, newest first."""
-    with get_conn() as conn:
-        rows = conn.execute(
-            """SELECT * FROM albums
-               WHERE artist_id = ? AND release_date > ?
-               ORDER BY release_date DESC""",
-            (artist_id, since_date),
-        ).fetchall()
-        return [dict(r) for r in rows]
 
 
 def get_albums_first_seen_after(since_ts: int, min_release_date: str) -> list[dict]:
@@ -1122,47 +1093,6 @@ def get_watchlist_runs(limit: int = 200) -> list[dict]:
     return out
 
 
-def search_albums(
-    query: str,
-    page: int = 1,
-    per_page: int = 50,
-    storefront: str = "",
-    discovered_only: bool = False,
-    watched_only: bool = False,
-    release_type: str = "",
-    sort: str = "release_date",
-):
-    if sort not in ALBUM_SORT_OPTIONS:
-        sort = "release_date"
-    order_by = "release_date DESC, first_seen DESC" if sort == "release_date" else "first_seen DESC, release_date DESC"
-    offset = (page - 1) * per_page
-    q = f"%{query}%"
-    with get_conn() as conn:
-        conditions = ["(title LIKE ? OR artist LIKE ?)"]
-        params: list = [q, q]
-        if storefront:
-            conditions.append("storefronts LIKE ?")
-            params.append(f'%"{storefront.lower()}"%')
-        if discovered_only:
-            conditions.append("source = 'discovered'")
-        if watched_only:
-            conditions.append(
-                "(artist_id IN (SELECT artist_id FROM watched_artists)"
-                " OR EXISTS (SELECT 1 FROM json_each(albums.artists_json)"
-                "  WHERE json_extract(value, '$.id') IN (SELECT artist_id FROM watched_artists)))"
-            )
-        if release_type:
-            conditions.append("release_type = ?")
-            params.append(release_type)
-        where = "WHERE " + " AND ".join(conditions)
-        total = conn.execute(f"SELECT COUNT(*) FROM albums {where}", params).fetchone()[0]
-        rows = conn.execute(
-            f"SELECT * FROM albums {where} ORDER BY {order_by} LIMIT ? OFFSET ?",
-            params + [per_page, offset],
-        ).fetchall()
-        return [dict(r) for r in rows], total
-
-
 def search_artists_local(query: str, limit: int = 25) -> list[dict]:
     """Search the local database for artists by name, bio, genre, or origin.
 
@@ -1217,46 +1147,31 @@ def search_artists_local(query: str, limit: int = 25) -> list[dict]:
             (q_contains, q_contains),
         ).fetchall()
 
-    def _rank(row: dict) -> tuple:
-        alt = (row.get("alt_name") or "").lower()
-        n = (row["name"] or "").lower()
-        sort_key = alt if alt else n
-        if alt and alt == q_lower:
-            return (1, sort_key)
-        if alt and alt.startswith(q_lower):
-            return (2, sort_key)
-        if n == q_lower:
-            return (3, sort_key)
-        if n.startswith(q_lower):
-            return (4, sort_key)
-        if q_lower in n:
-            return (5, sort_key)
-        return (6, sort_key)
-
-    def _match_reason(row: dict) -> str:
-        alt = (row.get("alt_name") or "").lower()
-        n = (row["name"] or "").lower()
-        if alt and alt == q_lower:
-            return "name_exact"
-        if alt and alt.startswith(q_lower):
-            return "name_prefix"
-        if n == q_lower:
-            return "name_exact"
-        if n.startswith(q_lower):
-            return "name_prefix"
-        if q_lower in n:
-            return "name_contains"
-        return "info_contains"
+    def _match(row: dict) -> tuple[int, str]:
+        """(rank, match_reason) — a lower rank is a better match."""
+        alt = (row["alt_name"] or "").lower()
+        name = (row["name"] or "").lower()
+        if alt == q_lower:
+            return 1, "name_exact"
+        if alt.startswith(q_lower):
+            return 2, "name_prefix"
+        if name == q_lower:
+            return 3, "name_exact"
+        if name.startswith(q_lower):
+            return 4, "name_prefix"
+        if q_lower in name:
+            return 5, "name_contains"
+        return 6, "info_contains"
 
     seen: set = set()
     combined: list[dict] = []
     for r in [dict(r) for r in rows_artists] + [dict(r) for r in rows_albums]:
         if r["artist_id"] not in seen:
             seen.add(r["artist_id"])
-            r["match_reason"] = _match_reason(r)
+            r["match_reason"] = _match(r)[1]
             combined.append(r)
 
-    combined.sort(key=_rank)
+    combined.sort(key=lambda r: (_match(r)[0], (r["alt_name"] or r["name"] or "").lower()))
     return combined[:limit]
 
 

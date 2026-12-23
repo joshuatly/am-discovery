@@ -21,21 +21,13 @@ async function renderWatchlist(main, preferredSourceFilter = "", collectionStatu
   wrap.appendChild(buildHeader("⭐ Artist Watchlist", "Artists you're following"));
   main.appendChild(wrap);
 
-  const controls = el("div", "page-controls");
-  const filtersDiv = el("div", "page-controls-filters");
-  const searchDiv = el("div", "page-controls-search");
-  const searchInput = el("input", "search-input");
-  searchInput.type = "text";
-  searchInput.placeholder = "Search artists…";
+  const { controls, filters, input: searchInput } = buildListControls("Search artists…");
   const amSearchLabel = el("label", "am-search-label");
   const amSearchCheck = el("input");
   amSearchCheck.type = "checkbox";
   amSearchLabel.appendChild(amSearchCheck);
   amSearchLabel.appendChild(document.createTextNode(" Also search Apple Music"));
-  searchDiv.appendChild(searchInput);
-  searchDiv.appendChild(amSearchLabel);
-  controls.appendChild(filtersDiv);
-  controls.appendChild(searchDiv);
+  searchInput.after(amSearchLabel);
   wrap.appendChild(controls);
 
   const qpParts = [];
@@ -61,7 +53,6 @@ async function renderWatchlist(main, preferredSourceFilter = "", collectionStatu
     await loadWatchedIds();
   }
 
-  // Filter by preferred source
   if (state.configuredStorefronts === null) {
     try {
       const cfg = await API.get("/api/system/config");
@@ -70,50 +61,19 @@ async function renderWatchlist(main, preferredSourceFilter = "", collectionStatu
       state.configuredStorefronts = [];
     }
   }
-  const psFilterBar = el("div", "sf-filter-bar");
-  const psButtons = [["All", ""], ...state.configuredStorefronts.map(sf => [sf.toUpperCase(), sf.toLowerCase()])];
-  psButtons.forEach(([label, code]) => {
-    const btn = el("button", "sf-filter-btn" + (code ? ` ${code}` : "") + (preferredSourceFilter === code ? " active" : ""));
-    btn.textContent = label;
-    btn.addEventListener("click", () => renderWatchlist(main, code, collectionStatusFilter, sortFilter));
-    psFilterBar.appendChild(btn);
-  });
-  const psRow = el("div", "filter-row");
-  psRow.appendChild(el("span", "filter-row-label", "Country"));
-  psRow.appendChild(psFilterBar);
-  filtersDiv.appendChild(psRow);
-
-  // Collection status filter bar
-  const csFilterBar = el("div", "cs-filter-bar");
-  const csButtons = [["", "All"], ...Object.entries(COLLECTION_STATUS_LABELS)];
-  csButtons.forEach(([code, label]) => {
-    const cls = "cs-filter-btn" + (code ? ` status-${code}` : "") + (collectionStatusFilter === code ? " active" : "");
-    const btn = el("button", cls);
-    btn.textContent = label;
-    btn.addEventListener("click", () => renderWatchlist(main, preferredSourceFilter, code, sortFilter));
-    csFilterBar.appendChild(btn);
-  });
-  const csRow = el("div", "filter-row");
-  csRow.appendChild(el("span", "filter-row-label", "Status"));
-  csRow.appendChild(csFilterBar);
-  filtersDiv.appendChild(csRow);
-
-  // Sort filter bar
-  const sortFilterBar = el("div", "cs-filter-bar sort-filter-bar");
-  const sortOptions = [["name", "Name"], ["added", "Added"], ["recent_release", "Recent Release"], ["recent_album", "Recent Album"]];
-  sortOptions.forEach(([code, label]) => {
-    const btn = el("button", "cs-filter-btn sort-filter-btn" + (sortFilter === code ? " active" : ""));
-    btn.textContent = label;
-    btn.addEventListener("click", () => {
-      WatchlistPrefs.setSortFilter(code);
-      renderWatchlist(main, preferredSourceFilter, collectionStatusFilter, code);
-    });
-    sortFilterBar.appendChild(btn);
-  });
-  const sortRow = el("div", "filter-row");
-  sortRow.appendChild(el("span", "filter-row-label", "Sort"));
-  sortRow.appendChild(sortFilterBar);
-  filtersDiv.appendChild(sortRow);
+  filters.appendChild(storefrontFilterRow("Country", preferredSourceFilter, code =>
+    renderWatchlist(main, code, collectionStatusFilter, sortFilter)));
+  const statuses = [["", "All"], ...Object.entries(COLLECTION_STATUS_LABELS)];
+  filters.appendChild(filterRow("Status", statuses, collectionStatusFilter, code =>
+    renderWatchlist(main, preferredSourceFilter, code, sortFilter), {
+    barCls: "cs-filter-bar",
+    btnCls: code => "cs-filter-btn" + (code ? ` status-${code}` : ""),
+  }));
+  const sorts = [["name", "Name"], ["added", "Added"], ["recent_release", "Recent Release"], ["recent_album", "Recent Album"]];
+  filters.appendChild(filterRow("Sort", sorts, sortFilter, code => {
+    WatchlistPrefs.setSortFilter(code);
+    renderWatchlist(main, preferredSourceFilter, collectionStatusFilter, code);
+  }, { barCls: "cs-filter-bar sort-filter-bar", btnCls: () => "cs-filter-btn sort-filter-btn" }));
 
   // Results area: watched list + AM search suggestions
   const grid = el("div", "watchlist-grid");
@@ -128,21 +88,9 @@ async function renderWatchlist(main, preferredSourceFilter = "", collectionStatu
   function makeWatchedCard(artist) {
     const card = el("div", "watchlist-card");
     card.dataset.artistId = artist.artist_id;
-    const _displayFirst = ((artist.alt_name || artist.name || "?")[0]).toUpperCase();
-    card.dataset.displayLetter = /[A-Z]/.test(_displayFirst) ? _displayFirst : "#";
+    card.dataset.displayLetter = indexLetter(artist.alt_name || artist.name);
 
-    const avatar = el("div", "watchlist-avatar");
-    if (artist.artwork_url) {
-      const img = el("img", "watchlist-avatar-img");
-      img.src = artist.artwork_url;
-      img.alt = "";
-      img.loading = "lazy";
-      img.onerror = () => { img.remove(); avatar.textContent = (artist.name || "?")[0].toUpperCase(); };
-      avatar.appendChild(img);
-    } else {
-      avatar.textContent = (artist.name || "?")[0].toUpperCase();
-    }
-    card.appendChild(avatar);
+    card.appendChild(avatarEl("watchlist-avatar", artist.name, artist.artwork_url));
 
     const info = el("div", "watchlist-info");
     const name = routeLink(`#/artist/${artist.artist_id}`, "watchlist-name", artist.name);
@@ -205,23 +153,10 @@ async function renderWatchlist(main, preferredSourceFilter = "", collectionStatu
     const card = el("div", "watchlist-card watchlist-card--suggestion");
     card.dataset.artistId = artist.id;
 
-    const avatar = el("div", "watchlist-avatar");
-    if (artist.artwork_url) {
-      const img = el("img", "watchlist-avatar-img");
-      img.src = artist.artwork_url;
-      img.alt = "";
-      img.loading = "lazy";
-      img.onerror = () => { img.remove(); avatar.textContent = (artist.name || "?")[0].toUpperCase(); };
-      avatar.appendChild(img);
-    } else {
-      avatar.textContent = (artist.name || "?")[0].toUpperCase();
-    }
-    card.appendChild(avatar);
+    card.appendChild(avatarEl("watchlist-avatar", artist.name, artist.artwork_url));
 
     const info = el("div", "watchlist-info");
-    const name = routeLink(`#/artist/${artist.id}`, "watchlist-name", artist.name, () => {
-      state.artistHint = { id: String(artist.id), name: artist.name, url: artist.url, artwork_url: artist.artwork_url, genre: artist.genre, born_or_formed: artist.born_or_formed, origin: artist.origin, artist_bio: artist.artist_bio, is_group: artist.is_group };
-    });
+    const name = routeLink(`#/artist/${artist.id}`, "watchlist-name", artist.name, () => setArtistHint(artist));
     name.title = artist.name;
     info.appendChild(name);
     const sub = el("div", "watchlist-date", "Apple Music");
@@ -306,44 +241,14 @@ async function renderWatchlist(main, preferredSourceFilter = "", collectionStatu
     // Build A-Z index (only when sorted by name with no active search and multiple pages)
     alphaIndexContainer.innerHTML = "";
     if (!q && sortFilter === "name" && filtered.length > WATCHLIST_PAGE_SIZE) {
-      const alphaIndex = el("div", "alpha-index");
-      const letters = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
-      const letterFirstPage = {};
-      const letterLastPage = {};
-      filtered.forEach((artist, i) => {
-        const displayName = (artist.alt_name || artist.name || "?");
-        const firstChar = displayName[0].toUpperCase();
-        const letter = /[A-Z]/.test(firstChar) ? firstChar : "#";
-        const page = Math.floor(i / WATCHLIST_PAGE_SIZE);
-        if (!(letter in letterFirstPage)) letterFirstPage[letter] = page;
-        letterLastPage[letter] = page;
-      });
-      letters.forEach(letter => {
-        const btn = el("button", "alpha-index-btn");
-        btn.textContent = letter;
-        if (letter in letterFirstPage) {
-          btn.classList.add("has-artists");
-          const targetPage = letterFirstPage[letter];
-          // Highlight whenever the current page falls within this letter's page range.
-          if (safePage >= targetPage && safePage <= letterLastPage[letter]) btn.classList.add("current");
-          btn.addEventListener("click", () => {
-            renderGrid("", targetPage);
-            requestAnimationFrame(() => {
-              const cards = grid.querySelectorAll(".watchlist-card");
-              for (const card of cards) {
-                if (card.dataset.displayLetter === letter) {
-                  card.scrollIntoView({ behavior: "smooth", block: "start" });
-                  break;
-                }
-              }
-            });
-          });
-        } else {
-          btn.disabled = true;
-        }
-        alphaIndex.appendChild(btn);
-      });
-      alphaIndexContainer.appendChild(alphaIndex);
+      const entries = filtered.map((a, i) => [indexLetter(a.alt_name || a.name), Math.floor(i / WATCHLIST_PAGE_SIZE)]);
+      alphaIndexContainer.appendChild(alphaIndexEl(entries, safePage, (letter, targetPage) => {
+        renderGrid("", targetPage);
+        requestAnimationFrame(() => {
+          grid.querySelector(`.watchlist-card[data-display-letter="${letter}"]`)
+            ?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      }));
     }
   }
 

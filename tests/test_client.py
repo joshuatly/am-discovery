@@ -48,13 +48,13 @@ def _make_jwt(exp: int) -> str:
     return f"{header}.{payload}.fakesig"
 
 
-def _make_client(bearer_token="test-token", user_token=None):
+def _make_client(bearer_token="test-token"):
     """Return an AppleMusicClient with _get_bearer_token and _load_cors_proxy short-circuited."""
     with (
         patch("client._load_cors_proxy", return_value=""),
         patch.object(AppleMusicClient, "_get_bearer_token", return_value=bearer_token),
     ):
-        return AppleMusicClient(user_token=user_token)
+        return AppleMusicClient()
 
 
 ROOM_HTML_TEMPLATE = """
@@ -934,6 +934,84 @@ class TestGetRoomNewReleases(_ConfigIsolatedMixin, unittest.TestCase):
         self.assertEqual(releases[0]["title"], "Test Album")
 
 
+class TestLoadCorsProxy(_ConfigIsolatedMixin, unittest.TestCase):
+    def test_reads_the_config_and_tolerates_a_missing_or_broken_one(self):
+        cases = {'{"cors_proxy": "https://p/?u="}': "https://p/?u=", '{"cors_proxy": null}': "", "{}": "", "{oops": ""}
+        self.assertEqual(client_mod._load_cors_proxy(), "")  # no config.json yet
+        for text, expected in cases.items():
+            with self.subTest(config=text):
+                with open(config.CONFIG_PATH, "w") as f:
+                    f.write(text)
+                self.assertEqual(client_mod._load_cors_proxy(), expected)
+
+
+class TestRoomPageShapes(_ConfigIsolatedMixin, unittest.TestCase):
+    """The page's embedded JSON and its album tiles both come in several shapes."""
+
+    LINK_TILE = {
+        "titleLinks": [{"title": "Linked"}],
+        "subtitleLinks": [{"title": "Artist"}],
+        "contentDescriptor": {"url": "https://a/album/x/777", "identifiers": {"storeAdamID": "777"}},
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.client = _make_client()
+
+    def _read(self, payload):
+        """Return (get_room_new_releases, discover_room_url) results for one page payload."""
+        page = ROOM_HTML_TEMPLATE.format(payload=json.dumps(payload))
+        with patch.object(self.client, "_web_get", return_value=page):
+            return self.client.get_room_new_releases("https://x", "us"), self.client.discover_room_url("us")
+
+    def test_both_payload_shapes_are_read_the_same(self):
+        sections = [
+            {
+                "header": {"item": {"titleLink": {"title": "New Releases", "url": "/us/room/1"}}},
+                "items": [self.LINK_TILE],
+            }
+        ]
+        as_dict = {"data": [{"data": {"sections": sections}}]}
+        release = {
+            "storeAdamID": "777",
+            "title": "Linked",
+            "artist": "Artist",
+            "url": "https://a/album/x/777",
+            "storefronts": ["us"],
+        }
+        for payload in (as_dict, [{"data": as_dict}]):
+            with self.subTest(payload=type(payload).__name__):
+                self.assertEqual(self._read(payload), ([release], "https://music.apple.com/us/room/1"))
+
+    def test_unexpected_payloads_give_nothing(self):
+        for payload in ([], [{}], {}, {"data": []}, {"data": [{"data": {}}]}, "text", None):
+            with self.subTest(payload=payload):
+                self.assertEqual(self._read(payload), ([], None))
+
+    def test_tile_shapes(self):
+        tiles = [
+            {"item": self.LINK_TILE},
+            # no ID given: taken from the URL, else from the tile's own id
+            {"attributes": {"name": "Named", "url": "https://a/album/888?l=ja"}},
+            {"attributes": {"title": "From id", "url": "https://a/album/none"}, "id": "row - 999"},
+            # skipped: empty, no title, no URL, no ID
+            {"item": {}},
+            {"contentDescriptor": {"url": "https://a/album/1"}},
+            {"titleLinks": [{"title": "No URL"}]},
+            {"attributes": {"title": "No ID", "url": "https://a/album/none"}},
+        ]
+        sections = [
+            {"header": "Something else", "items": [self.LINK_TILE]},
+            {"header": "New Releases", "items": tiles},
+            {"header": "New Releases again", "items": [self.LINK_TILE]},  # only the first match is read
+        ]
+        releases, _ = self._read([{"data": {"data": [{"data": {"sections": sections}}]}}])
+        self.assertEqual(
+            [(r["storeAdamID"], r["title"], r["artist"]) for r in releases],
+            [("777", "Linked", "Artist"), ("888", "Named", None), ("999", "From id", None)],
+        )
+
+
 # ---------------------------------------------------------------------------
 # get_artist_all_releases
 # ---------------------------------------------------------------------------
@@ -1076,63 +1154,6 @@ class TestGetArtistAllReleases(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# get_artist_new_releases
-# ---------------------------------------------------------------------------
-
-
-class TestGetArtistNewReleases(unittest.TestCase):
-    def setUp(self):
-        self.client = _make_client()
-
-    def test_returns_empty_for_invalid_url(self):
-        result = self.client.get_artist_new_releases("https://example.com/not-an-artist", "us")
-        self.assertEqual(result, [])
-
-    def test_extracts_releases_from_api(self):
-        api_data = {
-            "data": [
-                {
-                    "id": "111222333",
-                    "attributes": {
-                        "name": "Great Album",
-                        "artistName": "Great Artist",
-                        "url": "https://music.apple.com/us/album/great/111222333",
-                    },
-                },
-            ],
-        }
-        with patch.object(self.client, "_amp_api_get", return_value=api_data):
-            releases = self.client.get_artist_new_releases(_ARTIST_URL, "us")
-        self.assertEqual(len(releases), 1)
-        self.assertEqual(releases[0]["title"], "Great Album")
-        self.assertEqual(releases[0]["storeAdamID"], "111222333")
-        self.assertEqual(releases[0]["storefronts"], ["us"])
-
-    def test_returns_empty_when_data_key_missing(self):
-        with patch.object(self.client, "_amp_api_get", return_value={}):
-            self.assertEqual(self.client.get_artist_new_releases(_ARTIST_URL, "us"), [])
-
-    def test_returns_empty_when_data_is_empty_list(self):
-        with patch.object(self.client, "_amp_api_get", return_value={"data": []}):
-            self.assertEqual(self.client.get_artist_new_releases(_ARTIST_URL, "us"), [])
-
-    def test_skips_items_without_id(self):
-        api_data = {
-            "data": [
-                {"attributes": {"name": "No ID Album", "artistName": "Artist", "url": "..."}},
-                {
-                    "id": "999",
-                    "attributes": {"name": "Has ID", "artistName": "Artist", "url": "..."},
-                },
-            ],
-        }
-        with patch.object(self.client, "_amp_api_get", return_value=api_data):
-            releases = self.client.get_artist_new_releases(_ARTIST_URL, "us")
-        self.assertEqual(len(releases), 1)
-        self.assertEqual(releases[0]["storeAdamID"], "999")
-
-
-# ---------------------------------------------------------------------------
 # check_storefront_availability
 # ---------------------------------------------------------------------------
 
@@ -1166,6 +1187,156 @@ class TestCheckStorefrontAvailability(unittest.TestCase):
         result = self.client.check_storefront_availability("123", [])
         self.assertEqual(result["available"], [])
         self.assertEqual(result["unavailable"], [])
+
+
+class TestArtistViewPagination(unittest.TestCase):
+    def setUp(self):
+        self.client = _make_client()
+
+    @staticmethod
+    def _album(adam_id, name="Album"):
+        return {"id": adam_id, "attributes": {"name": name, "artistName": "Artist", "url": f"https://u/{adam_id}"}}
+
+    def test_follows_each_views_next_link(self):
+        """Every view is paged on its own; duplicates and untitled items are dropped."""
+        first = {
+            "data": [
+                {
+                    "attributes": {"name": "Artist"},
+                    "views": {
+                        "full-albums": {"data": [self._album("1")], "next": "/v1/x/view/full-albums?offset=100&l=en"},
+                        "singles": {"data": [self._album("4")], "next": "/v1/x/view/singles"},
+                    },
+                }
+            ]
+        }
+        pages = [
+            first,
+            {"data": [self._album("2"), self._album("1")], "next": "/v1/x/view/full-albums?offset=200"},
+            {"data": [self._album("3"), self._album("5", name=None)]},
+            {},  # a failed page ends that view only
+        ]
+        with patch.object(self.client, "_amp_api_get", side_effect=pages) as get:
+            releases, _ = self.client.get_artist_all_releases(_ARTIST_URL, "jp")
+        self.assertEqual(
+            [(r["storeAdamID"], r["release_type"]) for r in releases],
+            [("1", "main-albums"), ("2", "main-albums"), ("3", "main-albums"), ("4", "singles-eps")],
+        )
+        self.assertEqual(
+            releases[1],
+            {
+                "storeAdamID": "2",
+                "title": "Album",
+                "artist": "Artist",
+                "url": "https://u/2",
+                "storefronts": ["jp"],
+                "release_type": "main-albums",
+            },
+        )
+        self.assertEqual(
+            [c.args for c in get.call_args_list[1:]],
+            [
+                ("/v1/x/view/full-albums", {"limit": "100", "offset": "100"}),
+                ("/v1/x/view/full-albums", {"limit": "100", "offset": "200"}),
+                ("/v1/x/view/singles", {"limit": "100"}),
+            ],
+        )
+
+
+# ---------------------------------------------------------------------------
+# get_similar_artists / get_you_might_also_like
+# ---------------------------------------------------------------------------
+
+
+class TestCatalogViews(unittest.TestCase):
+    def setUp(self):
+        self.client = _make_client()
+
+    def _view(self, name, items):
+        return {"data": [{"views": {name: {"data": items}}}]}
+
+    def test_similar_artists(self):
+        items = [
+            {
+                "id": "9",
+                "attributes": {
+                    "name": "Similar",
+                    "url": "https://a/9",
+                    "artwork": {"url": "https://img/{w}x{h}bb.webp"},
+                    "genreNames": ["J-Pop", "Music"],
+                    "bornOrFormed": "2015",
+                    "origin": "Tokyo",
+                    "artistBio": "Bio",
+                    "isGroup": True,
+                },
+            },
+            {"id": "10", "attributes": {"name": "Bare"}},
+            {"id": "11", "attributes": {"name": "Over the limit"}},
+        ]
+        with patch.object(self.client, "_amp_api_get", return_value=self._view("similar-artists", items)) as get:
+            result = self.client.get_similar_artists("1", storefront="jp", limit=2)
+        self.assertEqual(get.call_args.args[0], "/v1/catalog/jp/artists/1")
+        details = {
+            "genre": "J-Pop",
+            "born_or_formed": "2015",
+            "origin": "Tokyo",
+            "artist_bio": "Bio",
+            "is_group": True,
+        }
+        self.assertEqual(
+            result,
+            [
+                {
+                    "id": "9",
+                    "name": "Similar",
+                    "url": "https://a/9",
+                    "artwork_url": "https://img/300x300bb.jpg",
+                    **details,
+                },
+                {"id": "10", "name": "Bare", "url": None, "artwork_url": None, **dict.fromkeys(details)},
+            ],
+        )
+
+    def test_you_might_also_like(self):
+        items = [
+            {
+                "id": "5",
+                "attributes": {
+                    "name": "Album",
+                    "artistName": "A & B",
+                    "releaseDate": "2024-01-01",
+                    "url": "https://al/5",
+                    "artwork": {"url": "https://img/{w}x{h}bb.jpg"},
+                },
+                "relationships": {
+                    "artists": {"data": [{"id": "1", "attributes": {"name": "A", "url": "https://a/1"}}, {"id": "2"}]}
+                },
+            },
+            {"id": "6", "attributes": {"name": "No relationship", "artistName": "Solo"}},
+        ]
+        with patch.object(self.client, "_amp_api_get", return_value=self._view("you-might-also-like", items)):
+            first, second = self.client.get_you_might_also_like("1", storefront="us")
+        self.assertEqual(
+            first,
+            {
+                "store_adam_id": "5",
+                "title": "Album",
+                "artist": "A & B",
+                "artists": [{"id": "1", "name": "A", "url": "https://a/1"}, {"id": "2", "name": None, "url": None}],
+                "artwork_url": "https://img/500x500bb.jpg",
+                "release_date": "2024-01-01",
+                "url": "https://al/5",
+                "storefronts": ["us"],
+                "watched": False,
+            },
+        )
+        self.assertEqual(second["artists"], [{"name": "Solo", "url": None}])
+        self.assertIsNone(second["artwork_url"])
+
+    def test_failed_request_gives_an_empty_list(self):
+        with patch.object(self.client, "_amp_api_get", return_value={}):
+            self.assertEqual(self.client.get_similar_artists("1"), [])
+            self.assertEqual(self.client.get_you_might_also_like("1"), [])
 
 
 # ---------------------------------------------------------------------------

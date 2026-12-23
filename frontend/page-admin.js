@@ -164,18 +164,7 @@ function adminArtistRow(a, onChange) {
 
   // Left: avatar + identity + links (avatar mirrors the watchlist card).
   const identity = el("div", "admin-artist-identity");
-  const avatar = el("div", "admin-artist-avatar");
-  if (a.artwork_url) {
-    const img = el("img", "admin-artist-avatar-img");
-    img.src = a.artwork_url;
-    img.alt = "";
-    img.loading = "lazy";
-    img.onerror = () => { img.remove(); avatar.textContent = (a.name || "?")[0].toUpperCase(); };
-    avatar.appendChild(img);
-  } else {
-    avatar.textContent = (a.name || "?")[0].toUpperCase();
-  }
-  identity.appendChild(avatar);
+  identity.appendChild(avatarEl("admin-artist-avatar", a.name, a.artwork_url));
 
   const left = el("div", "admin-artist-main");
   const name = el("div", "admin-artist-name", a.name || "—");
@@ -291,31 +280,28 @@ function adminArtistRow(a, onChange) {
 // ---------------------------------------------------------------------------
 // Releases tab
 // ---------------------------------------------------------------------------
-// First display letter for an artist name, "#" for anything non-alphabetic.
-function adminReleaseLetter(name) {
-  const first = ((name || "?")[0] || "?").toUpperCase();
-  return /[A-Z]/.test(first) ? first : "#";
-}
-
 // Releases per admin page. The endpoint is paginated server-side so the
 // response stays small regardless of how large the seeding backlog grows —
 // `total` (used for the count badge and pagination) still reflects the full
 // filtered count, not just this page.
 const ADMIN_RELEASES_PAGE_SIZE = 48;
 
+function fetchAdminReleases(sort, country, page, perPage) {
+  const qp = new URLSearchParams({ sort, page, per_page: perPage });
+  if (country) qp.set("country", country);
+  return API.get(`/api/admin/releases?${qp}`);
+}
+
 // Group-by-artist view needs the *entire* filtered set client-side (like the
 // watchlist page) so the A–Z index can jump across pages instead of only
 // scrolling within whatever page happened to load. Loops the paginated
 // endpoint until every matching row has been collected.
 async function fetchAllAdminReleases(sort, country) {
-  const perPage = 200;
   let items = [];
   let total = Infinity;
   let page = 1;
   while (items.length < total) {
-    const qp = new URLSearchParams({ sort, page, per_page: perPage });
-    if (country) qp.set("country", country);
-    const data = await API.get(`/api/admin/releases?${qp}`);
+    const data = await fetchAdminReleases(sort, country, page, 200);
     total = data.total;
     if (!data.items.length) break;
     items = items.concat(data.items);
@@ -358,21 +344,10 @@ async function renderAdminReleases(container) {
   // Country filter row — mirrors the watchlist Country filter. Pushed down to
   // the API so the count/pagination reflect the filtered set, not just this page.
   const filters = el("div", "admin-filters");
-  const sfFilterBar = el("div", "sf-filter-bar");
-  const sfButtons = [["All", ""], ...(state.configuredStorefronts || []).map(sf => [sf.toUpperCase(), sf.toLowerCase()])];
-  sfButtons.forEach(([label, code]) => {
-    const btn = el("button", "sf-filter-btn" + (code ? ` ${code}` : "") + (country === code ? " active" : ""));
-    btn.textContent = label;
-    btn.addEventListener("click", () => {
-      state.adminReleaseCountry = code;
-      gotoPage(1);
-    });
-    sfFilterBar.appendChild(btn);
-  });
-  const countryRow = el("div", "filter-row");
-  countryRow.appendChild(el("span", "filter-row-label", "Country"));
-  countryRow.appendChild(sfFilterBar);
-  filters.appendChild(countryRow);
+  filters.appendChild(storefrontFilterRow("Country", country, code => {
+    state.adminReleaseCountry = code;
+    gotoPage(1);
+  }));
   container.appendChild(filters);
 
   // Controls
@@ -427,11 +402,7 @@ async function renderAdminReleases(container) {
   try {
     data = grouped
       ? await fetchAllAdminReleases(state_sort, country)
-      : await (async () => {
-          const qp = new URLSearchParams({ sort: state_sort, page, per_page: ADMIN_RELEASES_PAGE_SIZE });
-          if (country) qp.set("country", country);
-          return API.get(`/api/admin/releases?${qp}`);
-        })();
+      : await fetchAdminReleases(state_sort, country, page, ADMIN_RELEASES_PAGE_SIZE);
   } catch {
     listWrap.innerHTML = "";
     listWrap.appendChild(adminEmpty("⚠️", "Could not load releases"));
@@ -491,7 +462,7 @@ async function renderAdminReleases(container) {
     pageNames.forEach(artistName => {
       const g = groups[artistName];
       const header = el("div", "admin-group-header");
-      header.dataset.letter = adminReleaseLetter(artistName);
+      header.dataset.letter = indexLetter(artistName);
       header.appendChild(el("span", "admin-group-name", artistName));
       header.appendChild(el("span", "admin-group-count", `${g.length}`));
       const artistId = g[0].artist_id;
@@ -517,44 +488,14 @@ async function renderAdminReleases(container) {
     // A–Z index spanning the *full* filtered set — enabled letters jump to
     // whichever page holds that letter's first group, then scroll to it.
     if (sortedNames.length > 1) {
-      const letterFirstPage = {};
-      const letterLastPage = {};
-      pages.forEach((names, pIdx) => {
-        names.forEach(name => {
-          const letter = adminReleaseLetter(name);
-          if (!(letter in letterFirstPage)) letterFirstPage[letter] = pIdx;
-          letterLastPage[letter] = pIdx;
+      const entries = pages.flatMap((names, i) => names.map(name => [indexLetter(name), i]));
+      alphaIndexContainer.appendChild(alphaIndexEl(entries, safePage, async (letter, targetPage) => {
+        await gotoPage(targetPage + 1);
+        requestAnimationFrame(() => {
+          container.querySelector(`.admin-group-header[data-letter="${letter}"]`)
+            ?.scrollIntoView({ behavior: "smooth", block: "start" });
         });
-      });
-      const alphaIndex = el("div", "alpha-index");
-      const letters = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
-      letters.forEach(letter => {
-        const btn = el("button", "alpha-index-btn");
-        btn.textContent = letter;
-        if (letter in letterFirstPage) {
-          btn.classList.add("has-artists");
-          const targetPage = letterFirstPage[letter];
-          if (safePage >= targetPage && safePage <= letterLastPage[letter]) btn.classList.add("current");
-          btn.addEventListener("click", () => {
-            state.adminReleasePage = targetPage + 1;
-            renderAdminReleases(container).then(() => {
-              requestAnimationFrame(() => {
-                const headers = container.querySelectorAll(".admin-group-header");
-                for (const h of headers) {
-                  if (h.dataset.letter === letter) {
-                    h.scrollIntoView({ behavior: "smooth", block: "start" });
-                    break;
-                  }
-                }
-              });
-            });
-          });
-        } else {
-          btn.disabled = true;
-        }
-        alphaIndex.appendChild(btn);
-      });
-      alphaIndexContainer.appendChild(alphaIndex);
+      }));
     }
 
     listWrap.appendChild(pageLayout);
@@ -585,12 +526,7 @@ function adminReleaseCard(r, onChange) {
   artLink.appendChild(art);
   artWrap.appendChild(artLink);
   // Track-count chip, same convention as the album tile (songs+music-videos).
-  if (r.track_count) {
-    const mvCount = r.music_video_count || 0;
-    const songCount = r.track_count - mvCount;
-    const chipLabel = mvCount > 0 ? `${songCount}+${mvCount}` : `${r.track_count}`;
-    artWrap.appendChild(el("span", "track-count-chip", chipLabel));
-  }
+  if (r.track_count) artWrap.appendChild(el("span", "track-count-chip", trackCountText(r)));
   card.appendChild(artWrap);
 
   const info = el("div", "admin-release-info");

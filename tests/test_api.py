@@ -194,7 +194,6 @@ class TestApiReleases(ServerTestCase):
     @patch("api_releases.db")
     def test_returns_paginated_results(self, mock_db):
         mock_db.list_albums.return_value = ([_make_album()], 1)
-        mock_db.search_albums.return_value = ([_make_album()], 1)
         mock_db.get_watched_artist_ids.return_value = set()
 
         resp = self.client.get("/api/releases")
@@ -226,13 +225,14 @@ class TestApiReleases(ServerTestCase):
         self.assertEqual(data["per_page"], 10)
 
     @patch("api_releases.db")
-    def test_search_query_uses_search_albums(self, mock_db):
-        mock_db.search_albums.return_value = ([_make_album()], 1)
+    def test_search_query_passed_to_db(self, mock_db):
+        mock_db.list_albums.return_value = ([_make_album()], 1)
         mock_db.get_watched_artist_ids.return_value = set()
 
         resp = self.client.get("/api/releases?q=Test")
         self.assertEqual(resp.status_code, 200)
-        mock_db.search_albums.assert_called_once()
+        mock_db.list_albums.assert_called_once()
+        self.assertEqual(mock_db.list_albums.call_args.kwargs["query"], "Test")
 
     @patch("api_releases.db")
     def test_storefront_filter_passed_to_db(self, mock_db):
@@ -1161,11 +1161,12 @@ class TestApiReleasesWatched(ServerTestCase):
 
     @patch("api_releases.db")
     def test_watched_filter_with_search(self, mock_db):
-        mock_db.search_albums.return_value = ([], 0)
+        mock_db.list_albums.return_value = ([], 0)
         mock_db.get_watched_artist_ids.return_value = set()
 
         self.client.get("/api/releases?q=test&watched=true")
-        args, kwargs = mock_db.search_albums.call_args
+        args, kwargs = mock_db.list_albums.call_args
+        self.assertEqual(kwargs.get("query"), "test")
         self.assertTrue(kwargs.get("watched_only"))
 
 
@@ -1190,11 +1191,12 @@ class TestApiReleasesReleaseType(ServerTestCase):
 
     @patch("api_releases.db")
     def test_release_type_passed_to_search(self, mock_db):
-        mock_db.search_albums.return_value = ([], 0)
+        mock_db.list_albums.return_value = ([], 0)
         mock_db.get_watched_artist_ids.return_value = set()
 
         self.client.get("/api/releases?q=test&release_type=singles-eps")
-        args, kwargs = mock_db.search_albums.call_args
+        args, kwargs = mock_db.list_albums.call_args
+        self.assertEqual(kwargs.get("query"), "test")
         self.assertEqual(kwargs.get("release_type"), "singles-eps")
 
 

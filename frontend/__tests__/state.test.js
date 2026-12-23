@@ -19,10 +19,6 @@ describe("state initial values", () => {
     expect(ctx.appWindow.__test_state.currentPage).toBe(1);
   });
 
-  test("currentTotal is 0", () => {
-    expect(ctx.appWindow.__test_state.currentTotal).toBe(0);
-  });
-
   test("currentQuery is empty string", () => {
     expect(ctx.appWindow.__test_state.currentQuery).toBe("");
   });

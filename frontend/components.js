@@ -28,6 +28,24 @@ function artworkEl(artworkUrl, cls) {
   return placeholderEl(cls);
 }
 
+// Artist picture, or the first letter of the name when there is no artwork or it
+// doesn't load. The image gets the class `<cls>-img`.
+function avatarEl(cls, name, artworkUrl, { lazy = true } = {}) {
+  const avatar = el("div", cls);
+  const showInitial = () => { avatar.textContent = (name || "?")[0].toUpperCase(); };
+  if (!artworkUrl) {
+    showInitial();
+    return avatar;
+  }
+  const img = el("img", `${cls}-img`);
+  img.src = artworkUrl;
+  img.alt = "";
+  if (lazy) img.loading = "lazy";
+  img.onerror = showInitial;
+  avatar.appendChild(img);
+  return avatar;
+}
+
 function placeholderEl(cls) {
   const d = el("div",
     cls === "album-artwork"       ? "album-artwork-placeholder" :
@@ -193,6 +211,77 @@ function buildPagination(current, total, onPage) {
   return wrap;
 }
 
+// Top of a list page: filter rows on the left, search box on the right.
+function buildListControls(placeholder, query = "") {
+  const controls = el("div", "page-controls");
+  const filters = el("div", "page-controls-filters");
+  const search = el("div", "page-controls-search");
+  const input = el("input", "search-input");
+  input.type = "text";
+  input.placeholder = placeholder;
+  input.value = query;
+  search.appendChild(input);
+  controls.appendChild(filters);
+  controls.appendChild(search);
+  return { controls, filters, input };
+}
+
+// A labelled row of filter or sort buttons. `options` is [[code, text], …]; the
+// one whose code is `active` is highlighted, and a click calls `onPick(code)`.
+// `btnCls(code)` gives each button's class.
+function filterRow(label, options, active, onPick, { barCls = "type-filter-bar", btnCls = () => "type-filter-btn" } = {}) {
+  const bar = el("div", barCls);
+  options.forEach(([code, text]) => {
+    const btn = el("button", btnCls(code) + (code === active ? " active" : ""), text);
+    btn.addEventListener("click", () => onPick(code));
+    bar.appendChild(btn);
+  });
+  const row = el("div", "filter-row");
+  row.appendChild(el("span", "filter-row-label", label));
+  row.appendChild(bar);
+  return row;
+}
+
+// filterRow with "All" plus every configured storefront.
+function storefrontFilterRow(label, active, onPick) {
+  const options = [["", "All"], ...(state.configuredStorefronts || []).map(sf => [sf.toLowerCase(), sf.toUpperCase()])];
+  return filterRow(label, options, active, onPick, {
+    barCls: "sf-filter-bar",
+    btnCls: code => "sf-filter-btn" + (code ? ` ${code}` : ""),
+  });
+}
+
+// Letter an artist is listed under in an A–Z index: "#" for anything but A–Z.
+function indexLetter(name) {
+  const first = (name || "?")[0].toUpperCase();
+  return /[A-Z]/.test(first) ? first : "#";
+}
+
+// A–Z index for a paginated alphabetical list. `entries` is [letter, page] for
+// every item, in list order; letters without items are disabled and those on
+// `currentPage` are highlighted. A click calls onJump(letter, its first page).
+function alphaIndexEl(entries, currentPage, onJump) {
+  const firstPage = {};
+  const lastPage = {};
+  entries.forEach(([letter, page]) => {
+    firstPage[letter] ??= page;
+    lastPage[letter] = page;
+  });
+  const index = el("div", "alpha-index");
+  [..."#ABCDEFGHIJKLMNOPQRSTUVWXYZ"].forEach(letter => {
+    const btn = el("button", "alpha-index-btn", letter);
+    if (letter in firstPage) {
+      btn.classList.add("has-artists");
+      if (currentPage >= firstPage[letter] && currentPage <= lastPage[letter]) btn.classList.add("current");
+      btn.addEventListener("click", () => onJump(letter, firstPage[letter]));
+    } else {
+      btn.disabled = true;
+    }
+    index.appendChild(btn);
+  });
+  return index;
+}
+
 // Search box of a list page. `run(query)` re-renders the page, which replaces
 // the box itself, so focus, caret and the exact text are carried over to the new
 // one and typing isn't interrupted. Text still being composed in an IME (Chinese,
@@ -258,6 +347,12 @@ function routeLink(hash, cls, text, onNav) {
   return a;
 }
 
+// Remembers what is already known about an artist, so the artist page can show it
+// for artists that aren't in the database yet.
+function setArtistHint(artist) {
+  state.artistHint = { ...artist, id: String(artist.id) };
+}
+
 // ---------------------------------------------------------------------------
 // Artist links helper — renders multiple linked artist names or falls back
 // to a single artist name/link when artists_json is not available.
@@ -271,7 +366,7 @@ function makeArtistLinks(album, cls, onNav) {
       if (i > 0) wrap.appendChild(document.createTextNode(", "));
       if (a.id) {
         wrap.appendChild(routeLink(`#/artist/${a.id}`, "artist-link", a.name || "—", () => {
-          state.artistHint = { id: String(a.id), name: a.name, url: a.url, artwork_url: a.artwork_url, genre: a.genre };
+          setArtistHint(a);
           if (onNav) onNav();
         }));
       } else {
@@ -309,11 +404,7 @@ function albumCard(album) {
     artWrap.appendChild(seed);
   }
   if (album.track_count) {
-    const mvCount = album.music_video_count || 0;
-    const songCount = album.track_count - mvCount;
-    const chipLabel = mvCount > 0 ? `${songCount}+${mvCount}` : `${album.track_count}`;
-    const tc = el("span", "track-count-chip", chipLabel);
-    artWrap.appendChild(tc);
+    artWrap.appendChild(el("span", "track-count-chip", trackCountText(album)));
   }
   card.appendChild(artWrap);
 
@@ -369,6 +460,18 @@ function albumCard(album) {
   return card;
 }
 
+// "12", or "10+2" for 10 songs and 2 music videos.
+function trackCountText(album) {
+  const videos = album.music_video_count || 0;
+  return videos > 0 ? `${album.track_count - videos}+${videos}` : `${album.track_count}`;
+}
+
+function albumGrid(albums) {
+  const grid = el("div", "album-grid");
+  albums.forEach(album => grid.appendChild(albumCard(album)));
+  return grid;
+}
+
 // Route for an album's detail modal.
 function albumHash(storeAdamId) {
   return `#/album/${encodeURIComponent(storeAdamId)}`;
@@ -379,19 +482,7 @@ function albumHash(storeAdamId) {
 // ---------------------------------------------------------------------------
 function artistCard(artist) {
   const card = artist.id
-    ? routeLink(`#/artist/${artist.id}`, "artist-card", null, () => {
-        state.artistHint = {
-          id: String(artist.id),
-          name: artist.name,
-          url: artist.url,
-          artwork_url: artist.artwork_url,
-          genre: artist.genre,
-          born_or_formed: artist.born_or_formed,
-          origin: artist.origin,
-          artist_bio: artist.artist_bio,
-          is_group: artist.is_group,
-        };
-      })
+    ? routeLink(`#/artist/${artist.id}`, "artist-card", null, () => setArtistHint(artist))
     : el("div", "artist-card");
   if (artist.id) card.dataset.id = artist.id;
 

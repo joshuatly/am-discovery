@@ -25,7 +25,7 @@ from api_releases import releases_bp
 from api_system import system_bp
 from api_utility import api_bp
 from api_watchlist import watchlist_bp
-from client import AppleMusicClient, RateLimitError, album_info_ok
+from client import AppleMusicClient, RateLimitError, album_info_ok, album_metadata, artist_album_record
 from config import CONFIG_PATH, format_local_time, interval_sec, load_config, save_config  # noqa: F401
 
 # ---------------------------------------------------------------------------
@@ -82,7 +82,7 @@ def _do_poll():
     success = False
     try:
         cfg = load_config()
-        storefronts = cfg.get("check_storefronts", [])
+        storefronts = cfg["check_storefronts"]
         client = AppleMusicClient()
 
         # 1. Discover new releases from each storefront
@@ -158,11 +158,9 @@ def _do_poll():
             len(known_ids),
         )
 
-        home_sf = cfg.get("home_storefront", "us")
+        home_sf = cfg["home_storefront"]
 
         # 3. Fetch full info for new / previously failed albums (concurrent).
-        # An album is only marked info_fetched when the lookup succeeded, so a
-        # failed one (e.g. a rejected token) is retried on the next poll.
         def fetch_full(aid):
             r = to_fetch[aid]
             try:
@@ -174,44 +172,24 @@ def _do_poll():
                 # refetched every time, keep aborting) the whole poll.
                 logger.exception("[Poll] Could not parse metadata for %s", aid)
                 info = {}
-            ok = album_info_ok(info)
-            if not ok:
+            if not album_info_ok(info):
                 logger.warning("[Poll] Metadata lookup failed for %s; will retry next poll", aid)
-            merged = {
-                "store_adam_id": aid,
-                "title": r.get("title"),
-                "artist": r.get("artist"),
-                "url": r.get("url"),
-                "storefronts": r.get("storefronts", []),
-                "release_date": info.get("release_date"),
-                "artwork_url": info.get("artwork_url"),
-                "track_count": info.get("track_count"),
-                "music_video_count": info.get("music_video_count"),
-                "genre": info.get("genre"),
-                "description": info.get("description"),
-                "artist_id": info.get("artist_id"),
-                "artist_url": info.get("artist_url"),
-                "artists_json": info.get("artists"),
-                "audio_formats": info.get("audio_formats"),
-                "upc": info.get("upc"),
-                "info_fetched": 1 if ok else 0,
-                "source": r.get("source", "discovered"),
-            }
-            db.upsert_album(merged)
+            db.upsert_album(
+                {
+                    "store_adam_id": aid,
+                    "title": r.get("title"),
+                    "artist": r.get("artist"),
+                    "url": r.get("url"),
+                    "storefronts": r.get("storefronts", []),
+                    **album_metadata(info),
+                    "source": r.get("source", "discovered"),
+                }
+            )
             artist_id = info.get("artist_id")
             if artist_id and not db.get_artist_info(artist_id).get("born_or_formed"):
                 artist_info = client.get_artist_info_only(artist_id, home_sf)
                 if artist_info:
-                    db.upsert_artist(
-                        artist_id,
-                        name=artist_info.get("name"),
-                        artwork_url=artist_info.get("artwork_url"),
-                        genre=artist_info.get("genre"),
-                        born_or_formed=artist_info.get("born_or_formed"),
-                        origin=artist_info.get("origin"),
-                        artist_bio=artist_info.get("artist_bio"),
-                        is_group=artist_info.get("is_group"),
-                    )
+                    db.upsert_artist(artist_id, **artist_info)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
             list(ex.map(fetch_full, to_fetch))
@@ -356,9 +334,9 @@ def _do_watchlist_poll():
     _watchlist_running = True
     try:
         cfg = load_config()
-        batch_size = cfg.get("watchlist_poll_batch_size", 5)
-        refresh_days = cfg.get("watchlist_refresh_interval_days", 7)
-        home_sf = cfg.get("home_storefront", "my")
+        batch_size = cfg["watchlist_poll_batch_size"]
+        refresh_days = cfg["watchlist_refresh_interval_days"]
+        home_sf = cfg["home_storefront"]
 
         artists = _next_watchlist_batch(batch_size, refresh_days)
         if not artists:
@@ -384,46 +362,13 @@ def _do_watchlist_poll():
                         f"no artist data from the {storefront.upper()} storefront"
                         " (not in its catalog, or Apple Music could not be reached)"
                     )
-                db.upsert_artist(
-                    artist_id,
-                    name=artist_info.get("name"),
-                    artwork_url=artist_info.get("artwork_url"),
-                    genre=artist_info.get("genre"),
-                    born_or_formed=artist_info.get("born_or_formed"),
-                    origin=artist_info.get("origin"),
-                    artist_bio=artist_info.get("artist_bio"),
-                    is_group=artist_info.get("is_group"),
-                )
+                db.upsert_artist(artist_id, **artist_info)
 
                 def fetch_one(r, storefront=storefront, artist_id=artist_id):
                     aid = r["storeAdamID"]
                     existing = db.get_album(aid)
-                    album_url = f"https://music.apple.com/{storefront}/album/{aid}"
-                    info = client.get_album_full_info(album_url)
-                    ok = album_info_ok(info)
-                    album_data = {
-                        "store_adam_id": aid,
-                        "url": r.get("url") or album_url,
-                        "storefronts": r.get("storefronts", [storefront]),
-                        "release_date": info.get("release_date"),
-                        "artwork_url": info.get("artwork_url"),
-                        "track_count": info.get("track_count"),
-                        "music_video_count": info.get("music_video_count"),
-                        "genre": info.get("genre"),
-                        "description": info.get("description"),
-                        "artist_id": info.get("artist_id") or artist_id,
-                        "artist_url": info.get("artist_url"),
-                        "artists_json": info.get("artists"),
-                        "audio_formats": info.get("audio_formats"),
-                        "upc": info.get("upc"),
-                        "release_type": r.get("release_type"),
-                        "info_fetched": 1 if ok else 0,
-                        "source": "artist_fetch",
-                    }
-                    if not existing:
-                        album_data["title"] = r.get("title") or info.get("title") or "Unknown"
-                        album_data["artist"] = r.get("artist") or info.get("artist")
-                    db.upsert_album(album_data)
+                    info = client.get_album_full_info(f"https://music.apple.com/{storefront}/album/{aid}")
+                    db.upsert_album(artist_album_record(r, info, artist_id, storefront, is_new=not existing))
 
                 with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
                     list(ex.map(fetch_one, releases))

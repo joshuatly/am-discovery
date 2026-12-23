@@ -12,7 +12,7 @@ from flask import Blueprint, jsonify, request
 
 import db
 from api_utility import _serialize, _validate_storefront
-from client import AppleMusicClient, RateLimitError, album_info_ok
+from client import AppleMusicClient, RateLimitError, artist_album_record
 from config import load_config
 
 artists_bp = Blueprint("artists", __name__)
@@ -111,16 +111,7 @@ def api_artist_fetch(artist_id):
 
             # Cache artist metadata regardless of whether any releases were found
             if artist_info:
-                db.upsert_artist(
-                    artist_id,
-                    name=artist_info.get("name"),
-                    artwork_url=artist_info.get("artwork_url"),
-                    genre=artist_info.get("genre"),
-                    born_or_formed=artist_info.get("born_or_formed"),
-                    origin=artist_info.get("origin"),
-                    artist_bio=artist_info.get("artist_bio"),
-                    is_group=artist_info.get("is_group"),
-                )
+                db.upsert_artist(artist_id, **artist_info)
 
             if not releases:
                 return
@@ -128,35 +119,8 @@ def api_artist_fetch(artist_id):
             def fetch_one(r):
                 aid = r["storeAdamID"]
                 existing = db.get_album(aid)
-                album_url = f"https://music.apple.com/{storefront}/album/{aid}"
-                info = client.get_album_full_info(album_url)
-                ok = album_info_ok(info)
-
-                album_data = {
-                    "store_adam_id": aid,
-                    "url": r.get("url") or album_url,
-                    "storefronts": r.get("storefronts", [storefront]),
-                    "release_date": info.get("release_date"),
-                    "artwork_url": info.get("artwork_url"),
-                    "track_count": info.get("track_count"),
-                    "music_video_count": info.get("music_video_count"),
-                    "genre": info.get("genre"),
-                    "description": info.get("description"),
-                    "artist_id": info.get("artist_id") or artist_id,
-                    "artist_url": info.get("artist_url"),
-                    "artists_json": info.get("artists"),
-                    "audio_formats": info.get("audio_formats"),
-                    "upc": info.get("upc"),
-                    "release_type": r.get("release_type"),
-                    "info_fetched": 1 if ok else 0,
-                    "source": "artist_fetch",
-                }
-                if not existing:
-                    # New to DB — store localised title/artist from this storefront
-                    album_data["title"] = r.get("title") or info.get("title") or "Unknown"
-                    album_data["artist"] = r.get("artist") or info.get("artist")
-
-                db.upsert_album(album_data)
+                info = client.get_album_full_info(f"https://music.apple.com/{storefront}/album/{aid}")
+                db.upsert_album(artist_album_record(r, info, artist_id, storefront, is_new=not existing))
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
                 list(ex.map(fetch_one, releases))

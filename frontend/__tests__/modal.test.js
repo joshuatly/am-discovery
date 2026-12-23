@@ -1004,3 +1004,35 @@ describe("openModal preferred storefront comparison", () => {
     expect(calls.length).toBe(before);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Watch button on a directly opened album (watched IDs not loaded yet)
+// ---------------------------------------------------------------------------
+
+describe("openModal Watch button when the watchlist loads last", () => {
+  afterEach(() => {
+    ctx.appWindow.closeModal();
+    ctx.appWindow.fetch.mockReset();
+    ctx.appWindow.fetch.mockImplementation(() =>
+      Promise.resolve({ ok: true, json: () => Promise.resolve({ items: [], total: 0 }) }));
+  });
+
+  test("shows a watched artist as watched", async () => {
+    const state = ctx.appWindow.__test_state;
+    state.watchedIds = new ctx.appWindow.Set();
+    state.watchedIdsLoaded = false;
+    state.metadataStorefront = "";
+    const album = { store_adam_id: "1", title: "Album", artist: "Artist", artist_id: "ART1", storefronts: ["us"] };
+    ctx.appWindow.fetch.mockImplementation(async (path) => {
+      const isWatchlist = path === "/api/watchlist/ids";
+      if (isWatchlist) await new Promise(resolve => setTimeout(resolve, 20));
+      return { ok: true, json: async () => (isWatchlist ? ["ART1"] : album) };
+    });
+
+    await ctx.appWindow.openModal("1");
+
+    const labels = [...ctx.appWindow.document.querySelectorAll(".btn-header-action")].map(b => b.textContent);
+    expect(labels).toContain("⭐ Watching");
+    expect(labels).not.toContain("☆ Watch");
+  });
+});

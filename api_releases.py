@@ -111,27 +111,16 @@ def api_releases():
     if sort not in {"release_date", "first_seen"}:
         return jsonify({"error": "invalid sort"}), 400
 
-    if q:
-        rows, total = db.search_albums(
-            q,
-            page,
-            per_page,
-            storefront=storefront,
-            discovered_only=discovered_only,
-            watched_only=watched_only,
-            release_type=release_type,
-            sort=sort,
-        )
-    else:
-        rows, total = db.list_albums(
-            page,
-            per_page,
-            storefront=storefront,
-            discovered_only=discovered_only,
-            watched_only=watched_only,
-            release_type=release_type,
-            sort=sort,
-        )
+    rows, total = db.list_albums(
+        page,
+        per_page,
+        storefront=storefront,
+        discovered_only=discovered_only,
+        watched_only=watched_only,
+        release_type=release_type,
+        sort=sort,
+        query=q,
+    )
 
     watched_ids = db.get_watched_artist_ids()
     result = []
@@ -196,7 +185,7 @@ def api_check_storefronts(store_adam_id):
 
     """
     cfg = load_config()
-    storefronts = cfg.get("check_storefronts", ["jp", "my", "us", "hk", "tw", "sg"])
+    storefronts = cfg["check_storefronts"]
     client = AppleMusicClient()
     result = client.check_storefront_availability(store_adam_id, storefronts)
     return jsonify(result)
@@ -255,40 +244,28 @@ def api_musicbrainz_lookup(store_adam_id):
     title = row.get("title") or ""
     artist = row.get("artist") or ""
 
+    def found(method, releases):
+        result, artist_mbid = _mb_format_releases(releases)
+        return jsonify(
+            {"found": True, "method": method, "upc": upc, "releases": result, "artist_mbid": artist_mbid},
+        )
+
+    # Lucene: escape special chars and quote phrases
+    def phrase(s):
+        return '"' + s.replace('"', '\\"') + '"'
+
     try:
         # 1. Barcode lookup (most precise)
         if upc:
             releases = _mb_query(f"barcode:{upc}")
             if releases:
-                result_releases, artist_mbid = _mb_format_releases(releases)
-                return jsonify(
-                    {
-                        "found": True,
-                        "method": "barcode",
-                        "upc": upc,
-                        "releases": result_releases,
-                        "artist_mbid": artist_mbid,
-                    }
-                )
+                return found("barcode", releases)
 
         # 2. Title + artist search (fuzzy fallback)
         if title and artist:
-            # Lucene: escape special chars and quote phrases
-            def _q(s):
-                return '"' + s.replace('"', '\\"') + '"'
-
-            releases = _mb_query(f"release:{_q(title)} AND artist:{_q(artist)}")
+            releases = _mb_query(f"release:{phrase(title)} AND artist:{phrase(artist)}")
             if releases:
-                result_releases, artist_mbid = _mb_format_releases(releases)
-                return jsonify(
-                    {
-                        "found": True,
-                        "method": "title_artist",
-                        "upc": upc,
-                        "releases": result_releases,
-                        "artist_mbid": artist_mbid,
-                    }
-                )
+                return found("title_artist", releases)
 
         return jsonify({"found": False, "upc": upc})
     except Exception as e:

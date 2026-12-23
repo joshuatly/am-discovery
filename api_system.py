@@ -14,16 +14,10 @@ import client as apple_client
 import db
 import notifications
 import seeding
+from api_utility import _server
 from config import CONFIG_LOCK, format_local_time, load_config, save_config
 
 system_bp = Blueprint("system", __name__)
-
-
-def _server():
-    """Lazy import of the server module to avoid circular imports at load time."""
-    import server
-
-    return server
 
 
 # ---------------------------------------------------------------------------
@@ -259,8 +253,8 @@ def api_cli_scheduler_submit():
         description: CLI Scheduler not configured
     """
     cfg = load_config()
-    scheduler_url = cfg.get("cli_scheduler_url", "").rstrip("/")
-    preset = cfg.get("cli_scheduler_preset", "")
+    scheduler_url = cfg["cli_scheduler_url"].rstrip("/")
+    preset = cfg["cli_scheduler_preset"]
     if not scheduler_url:
         return jsonify({"error": "CLI Scheduler not configured"}), 503
 

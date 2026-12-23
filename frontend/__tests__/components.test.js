@@ -891,3 +891,74 @@ describe("sfColor", () => {
     expect(ctx.appWindow.sfColor("us")).toBe(ctx.appWindow.sfPaletteColor("us").fg);
   });
 });
+
+// ---------------------------------------------------------------------------
+// List page controls
+// ---------------------------------------------------------------------------
+
+describe("filterRow", () => {
+  test("renders a labelled button per option, highlights the active one and reports clicks", () => {
+    const onPick = jest.fn();
+    const row = ctx.appWindow.filterRow("Status", [["", "All"], ["new", "New"]], "new", onPick, {
+      barCls: "cs-filter-bar",
+      btnCls: code => "cs-filter-btn" + (code ? ` status-${code}` : ""),
+    });
+    expect(row.querySelector(".filter-row-label").textContent).toBe("Status");
+    const buttons = [...row.querySelectorAll(".cs-filter-bar button")];
+    expect(buttons.map(b => [b.textContent, b.className])).toEqual([
+      ["All", "cs-filter-btn"],
+      ["New", "cs-filter-btn status-new active"],
+    ]);
+    buttons[0].click();
+    expect(onPick).toHaveBeenCalledWith("");
+  });
+
+  test("storefrontFilterRow offers All plus the configured storefronts", () => {
+    const state = ctx.appWindow.__test_state;
+    const saved = state.configuredStorefronts;
+    const options = sfs => {
+      state.configuredStorefronts = sfs;
+      const row = ctx.appWindow.storefrontFilterRow("Region", "jp", () => {});
+      return [...row.querySelectorAll(".sf-filter-bar button")].map(b => [b.textContent, b.className]);
+    };
+    expect(options(["JP", "us"])).toEqual([
+      ["All", "sf-filter-btn"],
+      ["JP", "sf-filter-btn jp active"],
+      ["US", "sf-filter-btn us"],
+    ]);
+    expect(options(null)).toEqual([["All", "sf-filter-btn"]]);
+    state.configuredStorefronts = saved;
+  });
+});
+
+describe("alphaIndexEl", () => {
+  test("enables listed letters, highlights those on the current page and jumps to a letter's first page", () => {
+    const onJump = jest.fn();
+    const entries = ["9lives", "Abba", "abc", "Air", "Zed"].map((name, i) => [
+      ctx.appWindow.indexLetter(name),
+      Math.floor(i / 2),
+    ]); // pages: [#, A], [A, A], [Z]
+    const buttons = [...ctx.appWindow.alphaIndexEl(entries, 1, onJump).children];
+    expect(buttons.map(b => b.textContent).join("")).toBe("#ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    expect(buttons.filter(b => !b.disabled).map(b => b.textContent)).toEqual(["#", "A", "Z"]);
+    expect(buttons.filter(b => b.classList.contains("current")).map(b => b.textContent)).toEqual(["A"]);
+    buttons[1].click();
+    expect(onJump).toHaveBeenCalledWith("A", 0);
+  });
+
+  test("indexLetter files non-Latin and missing names under #", () => {
+    expect(["é", "張", "", null].map(ctx.appWindow.indexLetter)).toEqual(["#", "#", "#", "#"]);
+  });
+});
+
+describe("avatarEl", () => {
+  test("shows the artwork, and the initial when it is missing or fails to load", () => {
+    const avatar = ctx.appWindow.avatarEl("artist-avatar", "yoasobi", "https://img/a.jpg");
+    const img = avatar.querySelector("img.artist-avatar-img");
+    expect(img.src).toBe("https://img/a.jpg");
+    expect(avatar.textContent).toBe("");
+    img.onerror();
+    expect(avatar.innerHTML).toBe("Y");
+    expect(ctx.appWindow.avatarEl("artist-avatar", null, null).outerHTML).toBe('<div class="artist-avatar">?</div>');
+  });
+});

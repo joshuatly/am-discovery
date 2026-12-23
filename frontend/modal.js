@@ -20,24 +20,10 @@ function modalMessage(text) {
   $("modal-body").appendChild(msg);
 }
 
-// Opens the album detail modal. Resolves to the album shown, or null when the
-// load failed or was superseded. Normally reached via the #/album/<id> route
-// (see app.js) rather than called directly.
-async function openModal(storeAdamId) {
-  const seq = ++_modalSeq;
-  const stale = () => seq !== _modalSeq;
-  const overlay = $("modal-overlay");
-  const body = $("modal-body");
-  overlay.style.display = "flex";
-  body.innerHTML = `<div style="padding:32px;text-align:center;color:var(--text-dim)">Loading…</div>`;
-
-  // A deep link can open the modal before the storefront config has loaded;
-  // wait for it so the lookups use the configured storefronts, not "us".
-  if (state.configReady) {
-    try { await state.configReady; } catch {}
-    if (stale()) return null;
-  }
-
+// Fetches everything the modal shows: the album (DB row, topped up from a live
+// lookup) and the storefronts to compare its tracklist with. Resolves to null when
+// that failed (the modal then says so) or `stale()` says the modal has moved on.
+async function loadModalAlbum(storeAdamId, stale) {
   let album;
   // Live comparisons against the primary (metadata storefront) lookup, in
   // display order: the watched artist's preferred storefront, then +HOME.
@@ -147,71 +133,36 @@ async function openModal(storeAdamId) {
     modalMessage("Failed to load");
     return null;
   }
-  if (stale()) return null;
+  return { album, info, comparisons, preferredSf, getLookup };
+}
+
+// Opens the album detail modal. Resolves to the album shown, or null when the
+// load failed or was superseded. Normally reached via the #/album/<id> route
+// (see app.js) rather than called directly.
+async function openModal(storeAdamId) {
+  const seq = ++_modalSeq;
+  const stale = () => seq !== _modalSeq;
+  const overlay = $("modal-overlay");
+  const body = $("modal-body");
+  overlay.style.display = "flex";
+  body.innerHTML = `<div style="padding:32px;text-align:center;color:var(--text-dim)">Loading…</div>`;
+
+  // A deep link can open the modal before the storefront config has loaded;
+  // wait for it so the lookups use the configured storefronts, not "us".
+  if (state.configReady) {
+    try { await state.configReady; } catch {}
+    if (stale()) return null;
+  }
+
+  // The Watch button needs the watched IDs: an album opened directly can load before
+  // them, and a click on a wrong "☆ Watch" would remove the artist from the watchlist.
+  const [loaded] = await Promise.all([loadModalAlbum(storeAdamId, stale), loadWatchedIds()]);
+  if (!loaded || stale()) return null;
+  const { album, comparisons, preferredSf, getLookup } = loaded;
+  let info = loaded.info;
 
   body.innerHTML = "";
-
-  // Modal header: thumbnail + title/artist info side-by-side
-  const header = el("div", "modal-header");
-  const thumb = artworkEl(album.artwork_url, "modal-artwork-thumb");
-  if (album.artwork_url) {
-    thumb.title = "Click to view full size";
-    thumb.addEventListener("click", (e) => { e.stopPropagation(); showImageLightbox(album.artwork_url); });
-  }
-  header.appendChild(thumb);
-
-  const headerInfo = el("div", "modal-header-info");
-  const title = el("h2", "modal-title", album.title || "—");
-  headerInfo.appendChild(title);
-
-  if (album._metaSf) {
-    const sfBadge = el("div", "modal-meta-sf-badge");
-    let badge = `${sfChipHtml(album._metaSf, "", preferredSf)} metadata`;
-    if (preferredSf === album._metaSf) {
-      badge += " · preferred source";
-    } else if (preferredSf && state.metadataStorefront) {
-      const missing = !comparisons.some(c => c.sf === preferredSf);
-      badge += ` · ${sfChipHtml(preferredSf, "", preferredSf)} preferred source${missing ? " (not available)" : ""}`;
-    }
-    sfBadge.innerHTML = badge;
-    headerInfo.appendChild(sfBadge);
-  }
-
-  if (album.artist || (Array.isArray(album.artists_json) && album.artists_json.length)) {
-    headerInfo.appendChild(makeArtistLinks(album, "modal-artist", closeModal));
-  }
-
-  if (album.artist_id) {
-    const headerActions = el("div", "modal-header-actions");
-
-    const artBtn = routeLink(`#/artist/${album.artist_id}`, "btn-header-action", "View Artist →", closeModal);
-    headerActions.appendChild(artBtn);
-
-    if (album.artist) {
-      const mbBtn = el("a", "btn-header-action", "MusicBrainz ↗");
-      mbBtn.href = album.artist_musicbrainz_id
-        ? `https://musicbrainz.org/artist/${album.artist_musicbrainz_id}`
-        : `https://musicbrainz.org/search?query=${encodeURIComponent(album.artist)}&type=artist`;
-      mbBtn.target = "_blank";
-      mbBtn.rel = "noopener";
-      headerActions.appendChild(mbBtn);
-    }
-
-    const isWatched = state.watchedIds.has(album.artist_id);
-    const watchBtn = el("button", `btn-header-action${isWatched ? " watching" : ""}`, isWatched ? "⭐ Watching" : "☆ Watch");
-    watchBtn.addEventListener("click", async () => {
-      const ps = state.metadataStorefront || state.homeStorefront || null;
-      await toggleWatch(album.artist_id, album.artist, album.artist_url, ps);
-      const w = state.watchedIds.has(album.artist_id);
-      watchBtn.textContent = w ? "⭐ Watching" : "☆ Watch";
-      watchBtn.className = `btn-header-action${w ? " watching" : ""}`;
-    });
-    headerActions.appendChild(watchBtn);
-    headerInfo.appendChild(headerActions);
-  }
-
-  header.appendChild(headerInfo);
-  body.appendChild(header);
+  body.appendChild(buildModalHeader(album, comparisons, preferredSf));
 
   const details = el("div", "modal-details");
 
@@ -232,11 +183,7 @@ async function openModal(storeAdamId) {
     tags.appendChild(t);
   }
   if (album.track_count) {
-    const mvCount = album.music_video_count || 0;
-    const songCount = album.track_count - mvCount;
-    const countLabel = mvCount > 0 ? `${songCount}+${mvCount}` : `${album.track_count}`;
-    const t = el("span", "modal-tag", `🎵 ${countLabel} tracks`);
-    tags.appendChild(t);
+    tags.appendChild(el("span", "modal-tag", `🎵 ${trackCountText(album)} tracks`));
   }
   if (album.genre) {
     const t = el("span", "modal-tag", album.genre);
@@ -260,10 +207,8 @@ async function openModal(storeAdamId) {
   const badges = formatBadges(album.audio_formats);
   if (badges) details.appendChild(badges);
 
-  let descExpandBtn = null;
-  let descEl = null;
   if (album.description) {
-    descEl = el("p", "modal-desc");
+    const descEl = el("p", "modal-desc");
     descEl.innerHTML = sanitizeHtml(album.description);
     const expandBtn = el("button", "modal-desc-expand", "Show more");
     expandBtn.style.display = "none";
@@ -273,201 +218,13 @@ async function openModal(storeAdamId) {
     });
     details.appendChild(descEl);
     details.appendChild(expandBtn);
-    descExpandBtn = expandBtn;
-  }
-
-  // Actions
-  const actions = el("div", "modal-actions");
-
-  const amLink = el("a", "btn-primary");
-  amLink.href = album.url;
-  amLink.target = "_blank";
-  amLink.rel = "noopener";
-  amLink.textContent = "Open in Apple Music ↗";
-  actions.appendChild(amLink);
-
-  const sfCheckBtn = el("button", "btn-secondary", "Check Storefronts");
-  const sfResultContainer = el("div", "sf-check-results");
-  sfResultContainer.style.display = "none";
-  sfResultContainer.style.width = "100%";
-  sfResultContainer.style.fontSize = "14px";
-  sfResultContainer.style.lineHeight = "1.5";
-
-  let cliBtns = null;
-  let harmonyBtns = null;
-  let harmonyUpc = album.upc || null;
-
-  const makeHarmonyBtn = (storefront) => {
-    const btn = el("a", "btn-cli-sf", storefront.toUpperCase());
-    btn.href = buildHarmonyUrl(album.store_adam_id, storefront, harmonyUpc, state.configuredStorefronts);
-    btn.target = "_blank";
-    btn.rel = "noopener";
-    return markPreferredSf(btn, storefront, preferredSf);
-  };
-
-  const makeCliBtn = (storefront) => {
-    const btn = el("button", "btn-cli-sf", storefront.toUpperCase());
-    btn.addEventListener("click", async () => {
-      btn.textContent = "…";
-      btn.disabled = true;
-      try {
-        const status = await submitCliSchedulerJob(storefront, album.store_adam_id);
-        if (status === 201) {
-          btn.textContent = `✓ ${storefront.toUpperCase()}`;
-          btn.className = "btn-cli-sf cli-sf-success";
-        } else if (status === 400) {
-          btn.textContent = `✗ ${storefront.toUpperCase()}`;
-          btn.className = "btn-cli-sf cli-sf-error";
-          btn.disabled = false;
-        } else {
-          btn.textContent = `! ${storefront.toUpperCase()}`;
-          btn.className = "btn-cli-sf cli-sf-unreachable";
-          btn.disabled = false;
-        }
-      } catch {
-        btn.textContent = `! ${storefront.toUpperCase()}`;
-        btn.className = "btn-cli-sf cli-sf-unreachable";
-        btn.disabled = false;
-      }
-      markPreferredSf(btn, storefront, preferredSf);  // className resets above drop it
+    // Once laid out, offer to expand only if the text overflows its 3 lines
+    requestAnimationFrame(() => {
+      if (descEl.scrollHeight > descEl.clientHeight + 2) expandBtn.style.display = "";
     });
-    return markPreferredSf(btn, storefront, preferredSf);
-  };
-
-  sfCheckBtn.addEventListener("click", async () => {
-    sfCheckBtn.textContent = "Checking...";
-    sfCheckBtn.disabled = true;
-    try {
-      const res = await API.get(`/api/releases/${album.store_adam_id}/check_storefronts`);
-      sfCheckBtn.textContent = `Available in ${res.available.length} / ${res.available.length + res.unavailable.length}`;
-
-      sfResultContainer.innerHTML = "";
-      sfResultContainer.style.display = "";
-
-      if (res.available.length > 0) {
-        const row = el("div", "sf-result-row");
-        row.appendChild(el("span", "sf-result-label", "Available"));
-        const chips = el("div", "sf-result-chips");
-        res.available.forEach(sf => {
-          const a = el("a", `sf-chip ${sf}`, sf.toUpperCase());
-          applysfChipColor(a, sf);
-          a.href = `https://music.apple.com/${sf}/album/${album.store_adam_id}`;
-          a.target = "_blank";
-          a.rel = "noopener";
-          chips.appendChild(markPreferredSf(a, sf, preferredSf));
-        });
-        row.appendChild(chips);
-        sfResultContainer.appendChild(row);
-
-        if (state.cliSchedulerEnabled && cliBtns) {
-          cliBtns.innerHTML = "";
-          res.available.forEach(sf => cliBtns.appendChild(makeCliBtn(sf)));
-        }
-        if (harmonyBtns) {
-          harmonyBtns.innerHTML = "";
-          res.available.forEach(sf => harmonyBtns.appendChild(makeHarmonyBtn(sf)));
-        }
-      }
-
-      if (res.unavailable.length > 0) {
-        const row = el("div", "sf-result-row");
-        row.appendChild(el("span", "sf-result-label", "Unavailable"));
-        const chips = el("div", "sf-result-chips");
-        res.unavailable.forEach(sf => chips.appendChild(markPreferredSf(el("span", "sf-chip sf-chip-dim", sf.toUpperCase()), sf, preferredSf)));
-        row.appendChild(chips);
-        sfResultContainer.appendChild(row);
-      }
-
-    } catch {
-      sfCheckBtn.textContent = "Check Failed";
-      sfCheckBtn.disabled = false;
-    }
-  });
-  actions.appendChild(sfCheckBtn);
-  actions.appendChild(sfResultContainer);
-
-  // CLI Scheduler / Harmony start with: metadata storefront, the watched
-  // artist's preferred storefront, then home ("Check Storefronts" replaces them).
-  const actionSfs = [...new Set([state.metadataStorefront, preferredSf, state.homeStorefront].filter(Boolean))];
-
-  if (state.cliSchedulerEnabled) {
-    const initialSfs = actionSfs;
-    const cliSection = el("div", "cli-scheduler-section");
-    const cliLabel = el("span", "cli-scheduler-label", "CLI Scheduler");
-    cliBtns = el("div", "cli-scheduler-btns");
-    initialSfs.forEach(sf => cliBtns.appendChild(makeCliBtn(sf)));
-    cliSection.appendChild(cliLabel);
-    cliSection.appendChild(cliBtns);
-    actions.appendChild(cliSection);
   }
 
-  // --- MusicBrainz check row ---
-  const mbSection = el("div", "cli-scheduler-section");
-  const mbLabel = el("span", "cli-scheduler-label", "MusicBrainz");
-  const mbResult = el("span", "mb-result");
-  const mbCheckBtn = el("button", "btn-cli-sf", "Check");
-  mbCheckBtn.addEventListener("click", async () => {
-    mbCheckBtn.textContent = "…";
-    mbCheckBtn.disabled = true;
-    try {
-      const res = await API.get(musicBrainzCheckUrl(album));
-      if (res.found && res.releases && res.releases.length) {
-        mbResult.innerHTML = "";
-        const methodNote = res.method === "title_artist" ? el("span", "mb-method-note", "~") : null;
-        if (methodNote) {
-          methodNote.title = "Matched by title + artist (no barcode) — verify before using";
-          mbResult.appendChild(methodNote);
-        }
-        res.releases.forEach((r, i) => {
-          if (i > 0) mbResult.appendChild(document.createTextNode(" · "));
-          const link = el("a", "mb-release-link", r.title || "Release");
-          link.href = r.url;
-          link.target = "_blank";
-          link.rel = "noopener";
-          mbResult.appendChild(link);
-        });
-        mbCheckBtn.textContent = "✓";
-        mbCheckBtn.className = "btn-cli-sf cli-sf-success";
-      } else if (res.upc || res.error === undefined) {
-        mbResult.textContent = "Not found";
-        mbCheckBtn.textContent = "✗";
-        mbCheckBtn.className = "btn-cli-sf cli-sf-error";
-      } else {
-        mbResult.textContent = "Not found";
-        mbCheckBtn.textContent = "✗";
-        mbCheckBtn.className = "btn-cli-sf cli-sf-error";
-      }
-      // Update Harmony buttons with UPC from response
-      if (res.upc && !harmonyUpc) {
-        harmonyUpc = res.upc;
-        if (harmonyBtns) {
-          const currentSfs = Array.from(harmonyBtns.children).map(b => b.textContent.toLowerCase());
-          harmonyBtns.innerHTML = "";
-          currentSfs.forEach(sf => harmonyBtns.appendChild(makeHarmonyBtn(sf)));
-        }
-      }
-    } catch {
-      mbCheckBtn.textContent = "!";
-      mbCheckBtn.className = "btn-cli-sf cli-sf-unreachable";
-      mbCheckBtn.disabled = false;
-    }
-  });
-  mbSection.appendChild(mbLabel);
-  mbSection.appendChild(mbCheckBtn);
-  mbSection.appendChild(mbResult);
-  actions.appendChild(mbSection);
-
-  // --- Harmony seed row ---
-  const harmonyInitialSfs = actionSfs;
-  const harmonySection = el("div", "cli-scheduler-section");
-  const harmonyLabel = el("span", "cli-scheduler-label", "Harmony");
-  harmonyBtns = el("div", "cli-scheduler-btns");
-  harmonyInitialSfs.forEach(sf => harmonyBtns.appendChild(makeHarmonyBtn(sf)));
-  harmonySection.appendChild(harmonyLabel);
-  harmonySection.appendChild(harmonyBtns);
-  actions.appendChild(harmonySection);
-
-  details.appendChild(actions);
+  details.appendChild(buildModalActions(album, preferredSf));
 
   // Release Info — collapsible (persistent preference), one chip per storefront.
   // Defaults to the user's metadata storefront; storefronts already fetched
@@ -562,8 +319,230 @@ async function openModal(storeAdamId) {
   };
   renderTrackSection();
 
-  // Discover Similar — ✨ button + "You Might Also Like" grid, rendered at the
-  // bottom of the modal (after the tracklist section).
+  details.appendChild(buildSuggestions(album));
+  body.appendChild(details);
+  return album;
+}
+
+// Modal header: thumbnail + title/artist info side-by-side
+function buildModalHeader(album, comparisons, preferredSf) {
+  const header = el("div", "modal-header");
+  const thumb = artworkEl(album.artwork_url, "modal-artwork-thumb");
+  if (album.artwork_url) {
+    thumb.title = "Click to view full size";
+    thumb.addEventListener("click", (e) => { e.stopPropagation(); showImageLightbox(album.artwork_url); });
+  }
+  header.appendChild(thumb);
+
+  const headerInfo = el("div", "modal-header-info");
+  const title = el("h2", "modal-title", album.title || "—");
+  headerInfo.appendChild(title);
+
+  if (album._metaSf) {
+    const sfBadge = el("div", "modal-meta-sf-badge");
+    let badge = `${sfChipHtml(album._metaSf, "", preferredSf)} metadata`;
+    if (preferredSf === album._metaSf) {
+      badge += " · preferred source";
+    } else if (preferredSf && state.metadataStorefront) {
+      const missing = !comparisons.some(c => c.sf === preferredSf);
+      badge += ` · ${sfChipHtml(preferredSf, "", preferredSf)} preferred source${missing ? " (not available)" : ""}`;
+    }
+    sfBadge.innerHTML = badge;
+    headerInfo.appendChild(sfBadge);
+  }
+
+  if (album.artist || (Array.isArray(album.artists_json) && album.artists_json.length)) {
+    headerInfo.appendChild(makeArtistLinks(album, "modal-artist", closeModal));
+  }
+
+  if (album.artist_id) {
+    const headerActions = el("div", "modal-header-actions");
+
+    const artBtn = routeLink(`#/artist/${album.artist_id}`, "btn-header-action", "View Artist →", closeModal);
+    headerActions.appendChild(artBtn);
+
+    if (album.artist) {
+      const mbBtn = el("a", "btn-header-action", "MusicBrainz ↗");
+      mbBtn.href = album.artist_musicbrainz_id
+        ? `https://musicbrainz.org/artist/${album.artist_musicbrainz_id}`
+        : `https://musicbrainz.org/search?query=${encodeURIComponent(album.artist)}&type=artist`;
+      mbBtn.target = "_blank";
+      mbBtn.rel = "noopener";
+      headerActions.appendChild(mbBtn);
+    }
+
+    const isWatched = state.watchedIds.has(album.artist_id);
+    const watchBtn = el("button", `btn-header-action${isWatched ? " watching" : ""}`, isWatched ? "⭐ Watching" : "☆ Watch");
+    watchBtn.addEventListener("click", async () => {
+      const ps = state.metadataStorefront || state.homeStorefront || null;
+      await toggleWatch(album.artist_id, album.artist, album.artist_url, ps);
+      const w = state.watchedIds.has(album.artist_id);
+      watchBtn.textContent = w ? "⭐ Watching" : "☆ Watch";
+      watchBtn.className = `btn-header-action${w ? " watching" : ""}`;
+    });
+    headerActions.appendChild(watchBtn);
+    headerInfo.appendChild(headerActions);
+  }
+
+  header.appendChild(headerInfo);
+  return header;
+}
+
+function buildActionRow(label, ...parts) {
+  const row = el("div", "cli-scheduler-section");
+  row.append(el("span", "cli-scheduler-label", label), ...parts);
+  return row;
+}
+
+// Apple Music link, Check Storefronts, and the CLI Scheduler / MusicBrainz /
+// Harmony rows.
+function buildModalActions(album, preferredSf) {
+  const actions = el("div", "modal-actions");
+
+  const amLink = el("a", "btn-primary");
+  amLink.href = album.url;
+  amLink.target = "_blank";
+  amLink.rel = "noopener";
+  amLink.textContent = "Open in Apple Music ↗";
+  actions.appendChild(amLink);
+
+  const sfCheckBtn = el("button", "btn-secondary", "Check Storefronts");
+  const sfResultContainer = el("div", "sf-check-results");
+  sfResultContainer.style.display = "none";
+  sfResultContainer.style.width = "100%";
+  sfResultContainer.style.fontSize = "14px";
+  sfResultContainer.style.lineHeight = "1.5";
+
+  const cliBtns = el("div", "cli-scheduler-btns");
+  const harmonyBtns = el("div", "cli-scheduler-btns");
+  let harmonyUpc = album.upc || null;
+
+  const makeHarmonyBtn = (storefront) => {
+    const btn = el("a", "btn-cli-sf", storefront.toUpperCase());
+    btn.href = buildHarmonyUrl(album.store_adam_id, storefront, harmonyUpc, state.configuredStorefronts);
+    btn.target = "_blank";
+    btn.rel = "noopener";
+    return markPreferredSf(btn, storefront, preferredSf);
+  };
+
+  const makeCliBtn = (storefront) => {
+    const btn = el("button", "btn-cli-sf", storefront.toUpperCase());
+    btn.addEventListener("click", async () => {
+      btn.textContent = "…";
+      btn.disabled = true;
+      const status = await submitCliSchedulerJob(storefront, album.store_adam_id).catch(() => null);
+      const [mark, outcome] = { 201: ["✓", "success"], 400: ["✗", "error"] }[status] || ["!", "unreachable"];
+      btn.textContent = `${mark} ${storefront.toUpperCase()}`;
+      btn.className = `btn-cli-sf cli-sf-${outcome}`;
+      btn.disabled = status === 201;
+      markPreferredSf(btn, storefront, preferredSf);  // the className reset dropped it
+    });
+    return markPreferredSf(btn, storefront, preferredSf);
+  };
+
+  const showCliBtns = (sfs) => cliBtns.replaceChildren(...sfs.map(sf => makeCliBtn(sf)));
+  const showHarmonyBtns = (sfs) => harmonyBtns.replaceChildren(...sfs.map(sf => makeHarmonyBtn(sf)));
+
+  // CLI Scheduler / Harmony start with: metadata storefront, the watched
+  // artist's preferred storefront, then home ("Check Storefronts" replaces them).
+  const actionSfs = [...new Set([state.metadataStorefront, preferredSf, state.homeStorefront].filter(Boolean))];
+  showCliBtns(actionSfs);
+  showHarmonyBtns(actionSfs);
+
+  const addCheckResult = (label, chips) => {
+    if (!chips.length) return;
+    const row = el("div", "sf-result-row");
+    row.appendChild(el("span", "sf-result-label", label));
+    const wrap = el("div", "sf-result-chips");
+    wrap.append(...chips);
+    row.appendChild(wrap);
+    sfResultContainer.appendChild(row);
+  };
+
+  sfCheckBtn.addEventListener("click", async () => {
+    sfCheckBtn.textContent = "Checking...";
+    sfCheckBtn.disabled = true;
+    try {
+      const res = await API.get(`/api/releases/${album.store_adam_id}/check_storefronts`);
+      sfCheckBtn.textContent = `Available in ${res.available.length} / ${res.available.length + res.unavailable.length}`;
+
+      sfResultContainer.innerHTML = "";
+      sfResultContainer.style.display = "";
+
+      addCheckResult("Available", res.available.map(sf => {
+        const a = el("a", `sf-chip ${sf}`, sf.toUpperCase());
+        applysfChipColor(a, sf);
+        a.href = `https://music.apple.com/${sf}/album/${album.store_adam_id}`;
+        a.target = "_blank";
+        a.rel = "noopener";
+        return markPreferredSf(a, sf, preferredSf);
+      }));
+      addCheckResult("Unavailable", res.unavailable.map(sf =>
+        markPreferredSf(el("span", "sf-chip sf-chip-dim", sf.toUpperCase()), sf, preferredSf)));
+
+      if (res.available.length) {
+        showCliBtns(res.available);
+        showHarmonyBtns(res.available);
+      }
+    } catch {
+      sfCheckBtn.textContent = "Check Failed";
+      sfCheckBtn.disabled = false;
+    }
+  });
+  actions.appendChild(sfCheckBtn);
+  actions.appendChild(sfResultContainer);
+
+  if (state.cliSchedulerEnabled) actions.appendChild(buildActionRow("CLI Scheduler", cliBtns));
+
+  const mbResult = el("span", "mb-result");
+  const mbCheckBtn = el("button", "btn-cli-sf", "Check");
+  mbCheckBtn.addEventListener("click", async () => {
+    mbCheckBtn.textContent = "…";
+    mbCheckBtn.disabled = true;
+    try {
+      const res = await API.get(musicBrainzCheckUrl(album));
+      if (res.found && res.releases && res.releases.length) {
+        mbResult.innerHTML = "";
+        if (res.method === "title_artist") {
+          const methodNote = el("span", "mb-method-note", "~");
+          methodNote.title = "Matched by title + artist (no barcode) — verify before using";
+          mbResult.appendChild(methodNote);
+        }
+        res.releases.forEach((r, i) => {
+          if (i > 0) mbResult.appendChild(document.createTextNode(" · "));
+          const link = el("a", "mb-release-link", r.title || "Release");
+          link.href = r.url;
+          link.target = "_blank";
+          link.rel = "noopener";
+          mbResult.appendChild(link);
+        });
+        mbCheckBtn.textContent = "✓";
+        mbCheckBtn.className = "btn-cli-sf cli-sf-success";
+      } else {
+        mbResult.textContent = "Not found";
+        mbCheckBtn.textContent = "✗";
+        mbCheckBtn.className = "btn-cli-sf cli-sf-error";
+      }
+      // Update Harmony buttons with UPC from response
+      if (res.upc && !harmonyUpc) {
+        harmonyUpc = res.upc;
+        showHarmonyBtns(Array.from(harmonyBtns.children).map(b => b.textContent.toLowerCase()));
+      }
+    } catch {
+      mbCheckBtn.textContent = "!";
+      mbCheckBtn.className = "btn-cli-sf cli-sf-unreachable";
+      mbCheckBtn.disabled = false;
+    }
+  });
+  actions.appendChild(buildActionRow("MusicBrainz", mbCheckBtn, mbResult));
+  actions.appendChild(buildActionRow("Harmony", harmonyBtns));
+
+  return actions;
+}
+
+// Discover Similar — ✨ button + "You Might Also Like" grid, shown at the bottom
+// of the modal.
+function buildSuggestions(album) {
   const discoverSection = el("div", "discover-results-section");
   const discoverHeading = el("div", "discover-similar-heading");
   const discoverH = el("h3", "", "You Might Also Like");
@@ -574,7 +553,6 @@ async function openModal(storeAdamId) {
   discoverSection.appendChild(discoverHeading);
   const discoverBody = el("div", "discover-similar-body");
   discoverSection.appendChild(discoverBody);
-  details.appendChild(discoverSection);
 
   discoverBtn.addEventListener("click", async () => {
     discoverBtn.disabled = true;
@@ -603,18 +581,7 @@ async function openModal(storeAdamId) {
     }
   });
 
-  body.appendChild(details);
-
-  // Show the expand button only if the description actually overflows 3 lines
-  if (descExpandBtn && descEl) {
-    requestAnimationFrame(() => {
-      if (descEl.scrollHeight > descEl.clientHeight + 2) {
-        descExpandBtn.style.display = "";
-      }
-    });
-  }
-
-  return album;
+  return discoverSection;
 }
 
 // The MusicBrainz route reads barcode/title/artist from the DB row. Albums

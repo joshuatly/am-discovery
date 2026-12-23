@@ -306,13 +306,7 @@ body {
   flex-shrink: 0;
 }
 
-/* Search bar */
-.search-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 24px;
-}
+/* Search input */
 .search-input {
   flex: 1;
   max-width: 400px;

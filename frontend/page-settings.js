@@ -304,40 +304,21 @@ async function renderSettings(main) {
   form.appendChild(settingsSectionDivider());
   form.appendChild(settingsSectionHeading("Polling Intervals & Batch Sizes"));
 
-  const { group: pollGroup, input: pollInput } = settingsField({
-    label: "New Release Poll Interval (days)",
-    value: cfg.newrelease_poll_interval_days || 1,
-    type: "number",
-    maxWidth: "120px",
-  });
-  form.appendChild(pollGroup);
+  // Number settings by config key, read back on save. A cleared field saves `fallback`.
+  const numberFields = {};
+  const addNumberField = (parent, key, fallback, label, desc) => {
+    const { group, input } = settingsField({ label, desc, value: cfg[key] || fallback, type: "number", maxWidth: "120px" });
+    parent.appendChild(group);
+    numberFields[key] = { input, fallback };
+  };
 
-  const { group: wlPollGroup, input: wlPollInput } = settingsField({
-    label: "Watchlist Poll Interval (minutes)",
-    desc: "How often to check watched artists for new releases.",
-    value: cfg.watchlist_poll_interval_minutes || 10,
-    type: "number",
-    maxWidth: "120px",
-  });
-  form.appendChild(wlPollGroup);
-
-  const { group: wlBatchGroup, input: wlBatchInput } = settingsField({
-    label: "Watchlist Poll Batch Size",
-    desc: "Number of watched artists to refresh per poll cycle.",
-    value: cfg.watchlist_poll_batch_size || 5,
-    type: "number",
-    maxWidth: "120px",
-  });
-  form.appendChild(wlBatchGroup);
-
-  const { group: wlRefreshGroup, input: wlRefreshInput } = settingsField({
-    label: "Watchlist Artist Refresh Interval (days)",
-    desc: "Days before a watched artist's catalog is considered stale and re-fetched.",
-    value: cfg.watchlist_refresh_interval_days || 7,
-    type: "number",
-    maxWidth: "120px",
-  });
-  form.appendChild(wlRefreshGroup);
+  addNumberField(form, "newrelease_poll_interval_days", 1, "New Release Poll Interval (days)");
+  addNumberField(form, "watchlist_poll_interval_minutes", 10, "Watchlist Poll Interval (minutes)",
+    "How often to check watched artists for new releases.");
+  addNumberField(form, "watchlist_poll_batch_size", 5, "Watchlist Poll Batch Size",
+    "Number of watched artists to refresh per poll cycle.");
+  addNumberField(form, "watchlist_refresh_interval_days", 7, "Watchlist Artist Refresh Interval (days)",
+    "Days before a watched artist's catalog is considered stale and re-fetched.");
 
   // ---------------------------------------------------------------------
   // Section: MusicBrainz Seeding — the enable checkbox is always shown;
@@ -361,32 +342,12 @@ async function renderSettings(main) {
   mbExtra.style.cssText = "display:flex;flex-direction:column;gap:20px;";
   form.appendChild(mbExtra);
 
-  const { group: mbIntervalGroup, input: mbIntervalInput } = settingsField({
-    label: "MusicBrainz Scan Interval (minutes)",
-    desc: "How often the seeding scanner runs a cycle.",
-    value: cfg.mb_scan_interval_minutes || 60,
-    type: "number",
-    maxWidth: "120px",
-  });
-  mbExtra.appendChild(mbIntervalGroup);
-
-  const { group: mbBatchGroup, input: mbBatchInput } = settingsField({
-    label: "MusicBrainz Artist Batch Size",
-    desc: "Artists processed per seeding-scan phase per cycle. Keep small — MusicBrainz allows ~1 request/sec.",
-    value: cfg.mb_scan_artist_batch || 3,
-    type: "number",
-    maxWidth: "120px",
-  });
-  mbExtra.appendChild(mbBatchGroup);
-
-  const { group: mbRecheckGroup, input: mbRecheckInput } = settingsField({
-    label: "MusicBrainz Artist Recheck Interval (days)",
-    desc: "Minimum days before re-scanning an already-checked artist for an MBID or new releases.",
-    value: cfg.mb_artist_recheck_days || 7,
-    type: "number",
-    maxWidth: "120px",
-  });
-  mbExtra.appendChild(mbRecheckGroup);
+  addNumberField(mbExtra, "mb_scan_interval_minutes", 60, "MusicBrainz Scan Interval (minutes)",
+    "How often the seeding scanner runs a cycle.");
+  addNumberField(mbExtra, "mb_scan_artist_batch", 3, "MusicBrainz Artist Batch Size",
+    "Artists processed per seeding-scan phase per cycle. Keep small — MusicBrainz allows ~1 request/sec.");
+  addNumberField(mbExtra, "mb_artist_recheck_days", 7, "MusicBrainz Artist Recheck Interval (days)",
+    "Minimum days before re-scanning an already-checked artist for an MBID or new releases.");
 
   bindSettingsToggle(mbCb, mbExtra);
 
@@ -494,14 +455,7 @@ async function renderSettings(main) {
     try {
       const parsedSfs = sfsInput.value.split(",").map(s => s.trim().toLowerCase()).filter(s => s);
       const parsedHome = homeInput.value.trim().toLowerCase();
-      const parsedPoll = parseInt(pollInput.value, 10);
-      const parsedWlPoll = parseInt(wlPollInput.value, 10);
-      const parsedWlBatch = parseInt(wlBatchInput.value, 10);
-      const parsedWlRefresh = parseInt(wlRefreshInput.value, 10);
       const parsedProxy = proxyInput.value.trim();
-      const parsedMbInterval = parseInt(mbIntervalInput.value, 10);
-      const parsedMbBatch = parseInt(mbBatchInput.value, 10);
-      const parsedMbRecheck = parseInt(mbRecheckInput.value, 10);
       const parsedDiscNames = { ...(cfg.discovery_names || {}) };
       for (const { code, input } of discRows) {
         const v = input.value.trim();
@@ -518,19 +472,16 @@ async function renderSettings(main) {
         discovery_names: parsedDiscNames,
         discovery_fallback_titles: parsedFallback,
         home_storefront: parsedHome || "my",
-        newrelease_poll_interval_days: isNaN(parsedPoll) ? 1 : parsedPoll,
-        watchlist_poll_interval_minutes: isNaN(parsedWlPoll) ? 10 : parsedWlPoll,
-        watchlist_poll_batch_size: isNaN(parsedWlBatch) ? 5 : parsedWlBatch,
-        watchlist_refresh_interval_days: isNaN(parsedWlRefresh) ? 7 : parsedWlRefresh,
         cors_proxy: parsedProxy,
         mb_scan_enabled: mbCb.checked,
-        mb_scan_interval_minutes: isNaN(parsedMbInterval) ? 60 : parsedMbInterval,
-        mb_scan_artist_batch: isNaN(parsedMbBatch) ? 3 : parsedMbBatch,
-        mb_artist_recheck_days: isNaN(parsedMbRecheck) ? 7 : parsedMbRecheck,
         cli_scheduler_url: cliEnabledCb.checked ? cliUrlInput.value.trim() : "",
         cli_scheduler_preset: cliPresetInput.value.trim(),
         timezone: tzInput.value.trim() || "UTC",
       };
+      for (const [key, { input, fallback }] of Object.entries(numberFields)) {
+        const value = parseInt(input.value, 10);
+        newCfg[key] = isNaN(value) ? fallback : value;
+      }
 
       await API.put("/api/system/config", newCfg);
 
